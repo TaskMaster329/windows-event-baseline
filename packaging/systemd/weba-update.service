@@ -6,4 +6,5 @@ After=network-online.target docker.service
 Type=oneshot
 Nice=10
 Environment=WEBA_INSTALL_DIR=/opt/weba
-ExecStart=/opt/weba/scripts/apply-update.sh
+# Always invoke via bash: git checkout may restore scripts without +x (mode 644).
+ExecStart=/bin/bash /opt/weba/scripts/apply-update.sh

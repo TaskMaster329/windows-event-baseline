@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://weba:weba@postgres:5432/weba"
     data_dir: str = "data"
     backup_dir: str = "backups"
-    app_version: str = "1.1.6"
+    app_version: str = "1.1.7"
     github_repo: str = ""
     github_token: str = ""
     updater_url: str = "http://updater:8090"

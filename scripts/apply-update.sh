@@ -13,6 +13,31 @@ DEPLOY="${ROOT}/deploy"
 mkdir -p "$ROOT/data" "$BACKUP_DIR"
 exec >>"$LOG" 2>&1
 
+# Git on Windows/WSL or checkouts without filemode often drop +x; always restore it.
+fix_script_perms() {
+  local dir="${1:-$ROOT/scripts}"
+  if [[ -d "$dir" ]]; then
+    chmod a+x "$dir"/*.sh 2>/dev/null || true
+    echo "script_perms=fixed under ${dir}"
+  fi
+}
+
+refresh_systemd_units() {
+  local unit_src="${ROOT}/packaging/systemd"
+  [[ -d "$unit_src" ]] || return 0
+  install -m 0644 "${unit_src}/weba.service" /etc/systemd/system/weba.service
+  install -m 0644 "${unit_src}/weba-update.service" /etc/systemd/system/weba-update.service
+  install -m 0644 "${unit_src}/weba-update.path" /etc/systemd/system/weba-update.path
+  if [[ "$ROOT" != "/opt/weba" ]]; then
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba.service
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.service
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.path
+  fi
+  systemctl daemon-reload || true
+  systemctl enable weba-update.path >/dev/null 2>&1 || true
+  echo "systemd_units=refreshed"
+}
+
 set_progress() {
   local pct="$1" phase="$2" msg="$3"
   local ts
@@ -138,6 +163,9 @@ if [[ -d "$ROOT/.git" ]]; then
 else
   echo "WARN: no .git under ${ROOT}; rebuilding from existing tree"
 fi
+
+fix_script_perms "$ROOT/scripts"
+refresh_systemd_units
 
 if [[ -n "$TARGET_VERSION" && -f "$DEPLOY/.env" ]]; then
   if grep -q '^APP_VERSION=' "$DEPLOY/.env"; then

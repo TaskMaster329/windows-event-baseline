@@ -35,6 +35,30 @@ need_root() {
   [[ "${EUID}" -eq 0 ]] || { echo "Run as root: sudo bash $0" >&2; exit 1; }
 }
 
+fix_script_perms() {
+  local dir="${1:-$ROOT/scripts}"
+  if [[ -d "$dir" ]]; then
+    chmod a+x "$dir"/*.sh 2>/dev/null || true
+    echo "script_perms=fixed under ${dir}"
+  fi
+}
+
+refresh_systemd_units() {
+  local unit_src="${ROOT}/packaging/systemd"
+  [[ -d "$unit_src" ]] || return 0
+  install -m 0644 "${unit_src}/weba.service" /etc/systemd/system/weba.service
+  install -m 0644 "${unit_src}/weba-update.service" /etc/systemd/system/weba-update.service
+  install -m 0644 "${unit_src}/weba-update.path" /etc/systemd/system/weba-update.path
+  if [[ "$ROOT" != "/opt/weba" ]]; then
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba.service
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.service
+    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.path
+  fi
+  systemctl daemon-reload || true
+  systemctl enable --now weba-update.path >/dev/null 2>&1 || true
+  echo "systemd_units=refreshed"
+}
+
 latest_tag() {
   local tag
   tag="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
@@ -103,6 +127,8 @@ else
   git checkout -q "$TAG"
   git reset --hard HEAD
 fi
+fix_script_perms "$ROOT/scripts"
+refresh_systemd_units
 
 echo "[3/5] Set APP_VERSION=${VERSION}"
 if grep -q '^APP_VERSION=' "$DEPLOY/.env"; then
