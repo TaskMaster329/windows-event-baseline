@@ -64,6 +64,21 @@ export default function UpdatesPage() {
     setBusy(true);
     setError("");
     setMessage("");
+    // Immediately drop stuck status like «90% · health — Waiting for health check».
+    setUpdates((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            update_pending: true,
+            progress: {
+              percent: 0,
+              phase: "hard",
+              message: "Сброс застрявшего прогресса…",
+              done: false,
+            },
+          }
+        : prev
+    );
     try {
       const result = await api("/settings/updates/apply-hard", { method: "POST" });
       setMessage(result.message || "Hard update запрошен");
@@ -80,6 +95,7 @@ export default function UpdatesPage() {
   const progress = updates?.progress;
   const showProgress = Boolean(updates?.update_pending || (progress && !progress.done));
   const updateFailed = Boolean(progress?.done && (progress?.error || progress?.phase === "failed"));
+  const stuckProgress = Boolean(progress && !progress.done && !updates?.update_pending);
 
   return (
     <div className="space-y-6">
@@ -104,6 +120,11 @@ export default function UpdatesPage() {
         {showProgress && (
           <div className="rounded-md bg-paper-100 p-3 text-sm dark:bg-ink-800">
             Прогресс: {progress?.percent ?? 0}% · {progress?.phase || "queued"} — {progress?.message || "ожидание…"}
+            {stuckProgress && (
+              <div className="mt-1 text-amber-800 dark:text-amber-200">
+                Похоже, прошлый апдейт застрял. Нажмите Hard update — статус будет сброшен.
+              </div>
+            )}
           </div>
         )}
         <div className="flex flex-wrap gap-2">
@@ -118,9 +139,9 @@ export default function UpdatesPage() {
           {canApply && (
             <button
               className="btn-ghost"
-              disabled={busy || updates?.update_pending || !(updates?.latest_version || updates?.latest_tag || updates?.configured)}
+              disabled={busy || !(updates?.latest_version || updates?.latest_tag || updates?.configured)}
               onClick={applyHardUpdate}
-              title="Принудительный reset + rebuild без кэша"
+              title="Сбросит застрявший прогресс + reset/rebuild без кэша"
             >
               Hard update
             </button>

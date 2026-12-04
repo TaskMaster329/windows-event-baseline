@@ -103,9 +103,10 @@ docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || t
 } > "$PREV_IMAGES_FILE"
 
 if [[ "$HARD_MODE" -eq 1 ]]; then
-  set_progress 28 prepare "Hard update: clearing stuck marker state and docker build cache hints"
-  # Drop leftover progress noise; marker itself is removed in cleanup.
-  true
+  # Wipe stuck UI status (e.g. «90% · health — Waiting for health check»).
+  rm -f "$PROGRESS"
+  set_progress 0 hard "Hard update: cleared previous stuck progress"
+  set_progress 28 prepare "Hard update: reset --hard, clean, build --no-cache"
 fi
 
 set_progress 30 fetch "Fetching release sources"
@@ -219,7 +220,8 @@ fi
 set_progress 90 health "Waiting for health check"
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fkSs "https://127.0.0.1:${WEBA_PORT:-443}/api/health" >/dev/null 2>&1; then
+  if curl -fkSs --connect-timeout 3 --max-time 8 \
+    "https://127.0.0.1:${WEBA_PORT:-443}/api/health" >/dev/null 2>&1; then
     ok=1
     break
   fi

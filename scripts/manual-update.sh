@@ -92,6 +92,20 @@ else
   echo "Updating ${ROOT} → ${TAG}"
 fi
 mkdir -p "$BACKUP_DIR" "$ROOT/data"
+PROGRESS="${ROOT}/data/update.progress"
+MARKER="${ROOT}/data/update.requested"
+write_progress() {
+  local pct="$1" phase="$2" msg="$3" done_flag="${4:-false}"
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"percent":%s,"phase":"%s","message":"%s","updatedAt":"%s","done":%s}\n' \
+    "$pct" "$phase" "$msg" "$ts" "$done_flag" > "$PROGRESS"
+}
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  # Drop stuck systemd marker + UI progress (e.g. health @ 90%).
+  rm -f "$MARKER" "$PROGRESS"
+  write_progress 0 hard "Hard update: cleared stuck progress / marker"
+fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="${BACKUP_DIR}/manual_pg_${stamp}.sql"
 
@@ -170,9 +184,13 @@ fi
 bash "$ROOT/scripts/ensure-tls-cert.sh" || true
 port="$(awk -F= '/^WEBA_PORT=/{print $2; exit}' "$DEPLOY/.env" | tr -d '\r')"
 port="${port:-443}"
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  write_progress 90 health "Waiting for health check"
+fi
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fkSs "https://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
+  if curl -fkSs --connect-timeout 3 --max-time 8 \
+    "https://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
     ok=1
     break
   fi
@@ -180,11 +198,14 @@ for _ in $(seq 1 40); do
 done
 
 if [[ "$ok" != "1" ]]; then
+  write_progress 0 failed "Health check timed out — see update.log / systemctl status weba" true
   echo "Update finished, but health check timed out. Check: systemctl status weba"
   echo "Backup kept at: ${dump}"
   exit 1
 fi
 
+write_progress 100 complete "Update finished" true
+rm -f "$MARKER"
 echo
 echo "OK: updated to ${TAG}"
 echo "Backup: ${dump}"
