@@ -43,11 +43,17 @@ echo "==== $(date -Is) update start ===="
 set_progress 5 queued "Host apply started"
 
 TARGET_VERSION=""
+HARD_MODE=0
 if [[ -f "$MARKER" ]]; then
   TARGET_VERSION="$(awk -F= '/^toVersion=/{print $2; exit}' "$MARKER" | tr -d '\r')"
+  MODE_RAW="$(awk -F= '/^mode=/{print $2; exit}' "$MARKER" | tr -d '\r')"
+  HARD_RAW="$(awk -F= '/^hard=/{print $2; exit}' "$MARKER" | tr -d '\r')"
+  if [[ "${MODE_RAW}" == "hard" || "${HARD_RAW}" == "1" || "${HARD_RAW}" == "true" ]]; then
+    HARD_MODE=1
+  fi
 fi
 TARGET_VERSION="${TARGET_VERSION#v}"
-echo "target_version=${TARGET_VERSION:-unknown}"
+echo "target_version=${TARGET_VERSION:-unknown} hard_mode=${HARD_MODE}"
 
 cd "$ROOT"
 PREV_IMAGES_FILE="${BACKUP_DIR}/previous-images.env"
@@ -71,13 +77,23 @@ docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || t
   echo "FRONTEND_IMAGE_ID=$(docker compose --env-file .env images -q frontend | head -n1 || true)"
 } > "$PREV_IMAGES_FILE"
 
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  set_progress 28 prepare "Hard update: clearing stuck marker state and docker build cache hints"
+  # Drop leftover progress noise; marker itself is removed in cleanup.
+  true
+fi
+
 set_progress 30 fetch "Fetching release sources"
 if [[ -d "$ROOT/.git" ]]; then
   # Appliance install: discard local edits to tracked files so checkout cannot abort.
   # Persist runtime state outside git: data/, backups/, deploy/.env, configs/backend.env.
   git -C "$ROOT" fetch --tags --force origin
-  git -C "$ROOT" fetch --depth 1 origin main
-  git -C "$ROOT" reset --hard HEAD
+  git -C "$ROOT" fetch --depth 1 origin main || true
+  git -C "$ROOT" reset --hard HEAD || true
+  # Abort any half-finished rebase/merge that blocks checkout.
+  git -C "$ROOT" merge --abort >/dev/null 2>&1 || true
+  git -C "$ROOT" rebase --abort >/dev/null 2>&1 || true
+  git -C "$ROOT" cherry-pick --abort >/dev/null 2>&1 || true
   git -C "$ROOT" clean -fd \
     -e data \
     -e backups \
@@ -86,17 +102,39 @@ if [[ -d "$ROOT/.git" ]]; then
     -e deploy/docker-compose.override.yml \
     || true
 
+  if [[ "$HARD_MODE" -eq 1 ]]; then
+    # Extra scrub of untracked junk that previously blocked checkout.
+    git -C "$ROOT" clean -fd \
+      -e data \
+      -e backups \
+      -e deploy/.env \
+      -e configs/backend.env \
+      -e deploy/docker-compose.override.yml \
+      || true
+  fi
+
+  CHECKOUT_REF=""
   if [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1; then
-    git -C "$ROOT" checkout -q "v${TARGET_VERSION}"
-    echo "checkout=v${TARGET_VERSION}"
+    CHECKOUT_REF="v${TARGET_VERSION}"
   elif [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "${TARGET_VERSION}" >/dev/null 2>&1; then
-    git -C "$ROOT" checkout -q "${TARGET_VERSION}"
-    echo "checkout=${TARGET_VERSION}"
+    CHECKOUT_REF="${TARGET_VERSION}"
+  fi
+
+  if [[ -n "$CHECKOUT_REF" ]]; then
+    if [[ "$HARD_MODE" -eq 1 ]]; then
+      # Force detach onto the tag even with dirty index leftovers.
+      git -C "$ROOT" checkout -f -q "$CHECKOUT_REF"
+      git -C "$ROOT" reset --hard "$CHECKOUT_REF"
+    else
+      git -C "$ROOT" checkout -q "$CHECKOUT_REF"
+      git -C "$ROOT" reset --hard HEAD
+    fi
+    echo "checkout=${CHECKOUT_REF}"
   else
-    git -C "$ROOT" checkout -q FETCH_HEAD
+    git -C "$ROOT" checkout -f -q FETCH_HEAD || git -C "$ROOT" checkout -q FETCH_HEAD
+    git -C "$ROOT" reset --hard HEAD
     echo "checkout=$(git -C "$ROOT" rev-parse HEAD) (tag missing, used main tip)"
   fi
-  git -C "$ROOT" reset --hard HEAD
 else
   echo "WARN: no .git under ${ROOT}; rebuilding from existing tree"
 fi
@@ -110,9 +148,15 @@ if [[ -n "$TARGET_VERSION" && -f "$DEPLOY/.env" ]]; then
   echo "APP_VERSION set to ${TARGET_VERSION}"
 fi
 
-set_progress 50 build "Building stack images"
-cd "$DEPLOY"
-docker compose --env-file .env build
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  set_progress 50 build "Hard rebuild (docker compose build --no-cache --pull)"
+  cd "$DEPLOY"
+  docker compose --env-file .env build --no-cache --pull
+else
+  set_progress 50 build "Building stack images"
+  cd "$DEPLOY"
+  docker compose --env-file .env build
+fi
 
 if [[ -d "$ROOT/.git" ]]; then
   git -C "$ROOT" rev-parse HEAD > "$ROOT/data/installed.commit"

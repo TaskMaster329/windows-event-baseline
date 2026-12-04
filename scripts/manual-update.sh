@@ -4,6 +4,8 @@
 # Usage:
 #   sudo /opt/weba/scripts/manual-update.sh
 #   sudo /opt/weba/scripts/manual-update.sh v1.1.1
+#   sudo /opt/weba/scripts/manual-update.sh --hard
+#   sudo /opt/weba/scripts/manual-update.sh --hard v1.1.6
 #   sudo WEBA_INSTALL_DIR=/opt/weba /opt/weba/scripts/manual-update.sh 1.1.1
 set -euo pipefail
 
@@ -11,7 +13,23 @@ ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"
 DEPLOY="${ROOT}/deploy"
 BACKUP_DIR="${ROOT}/backups"
 REPO="${WEBA_REPO:-TaskMaster329/windows-event-baseline}"
-REQUESTED="${1:-}"
+HARD_MODE=0
+REQUESTED=""
+
+for arg in "$@"; do
+  case "$arg" in
+    --hard|-H)
+      HARD_MODE=1
+      ;;
+    -*)
+      echo "Unknown flag: $arg (supported: --hard)" >&2
+      exit 1
+      ;;
+    *)
+      REQUESTED="$arg"
+      ;;
+  esac
+done
 
 need_root() {
   [[ "${EUID}" -eq 0 ]] || { echo "Run as root: sudo bash $0" >&2; exit 1; }
@@ -44,7 +62,11 @@ fi
 TAG="$(normalize_tag "$REQUESTED")"
 VERSION="${TAG#v}"
 
-echo "Updating ${ROOT} → ${TAG}"
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  echo "HARD update ${ROOT} → ${TAG} (reset --hard, clean, build --no-cache)"
+else
+  echo "Updating ${ROOT} → ${TAG}"
+fi
 mkdir -p "$BACKUP_DIR" "$ROOT/data"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="${BACKUP_DIR}/manual_pg_${stamp}.sql"
@@ -62,8 +84,11 @@ docker compose --env-file .env exec -T postgres \
 echo "[2/5] Fetch + checkout ${TAG}"
 cd "$ROOT"
 git fetch --tags --force origin
-git fetch --depth 1 origin main
-git reset --hard HEAD
+git fetch --depth 1 origin main || true
+git merge --abort >/dev/null 2>&1 || true
+git rebase --abort >/dev/null 2>&1 || true
+git cherry-pick --abort >/dev/null 2>&1 || true
+git reset --hard HEAD || true
 git clean -fd \
   -e data \
   -e backups \
@@ -71,8 +96,13 @@ git clean -fd \
   -e configs/backend.env \
   -e deploy/docker-compose.override.yml \
   || true
-git checkout -q "$TAG"
-git reset --hard HEAD
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  git checkout -f -q "$TAG"
+  git reset --hard "$TAG"
+else
+  git checkout -q "$TAG"
+  git reset --hard HEAD
+fi
 
 echo "[3/5] Set APP_VERSION=${VERSION}"
 if grep -q '^APP_VERSION=' "$DEPLOY/.env"; then
@@ -82,7 +112,13 @@ else
 fi
 
 echo "[4/5] Build images"
-bash "$ROOT/scripts/systemd-exec.sh" build
+if [[ "$HARD_MODE" -eq 1 ]]; then
+  cd "$DEPLOY"
+  docker compose --env-file .env build --no-cache --pull
+  cd "$ROOT"
+else
+  bash "$ROOT/scripts/systemd-exec.sh" build
+fi
 
 echo "[5/5] Restart service"
 if systemctl is-active --quiet weba.service 2>/dev/null || systemctl list-unit-files weba.service 2>/dev/null | grep -q weba.service; then

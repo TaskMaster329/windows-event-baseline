@@ -958,14 +958,9 @@ def updates_check(db: Session = Depends(get_db)) -> dict:
     return updates_status(db)
 
 
-@router.post("/settings/updates/apply")
-def updates_apply(db: Session = Depends(get_db)) -> dict:
-    """Request a host-side update (systemd path unit → scripts/apply-update.sh).
-
-    The API never talks to the Docker socket. It only writes data/update.requested.
-    """
+def _request_host_update(*, db: Session, hard: bool = False, to_version: str | None = None) -> dict:
+    """Write update.requested for systemd apply-update.sh. hard=force reset + no-cache build."""
     from datetime import datetime, timezone
-    from pathlib import Path
 
     settings = get_settings()
     if not settings.github_repo:
@@ -974,10 +969,20 @@ def updates_apply(db: Session = Depends(get_db)) -> dict:
         info = check_update(settings.github_repo, settings.app_version, settings.github_token)
     except GitHubError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not info.get("update_available"):
-        raise HTTPException(409, info.get("message") or "Обновление не требуется")
 
-    target = validate_tag(info.get("latest_tag") or info.get("latest_version") or "")
+    if to_version:
+        target = validate_tag(to_version)
+    else:
+        target = validate_tag(info.get("latest_tag") or info.get("latest_version") or "")
+
+    if not hard and not info.get("update_available"):
+        raise HTTPException(
+            409,
+            (info.get("message") or "Обновление не требуется.")
+            + " Если прошлый апдейт застрял — используйте Hard update.",
+        )
+
+    mode = "hard" if hard else "normal"
     marker = _update_marker_path()
     progress = _update_progress_path()
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -987,6 +992,8 @@ def updates_apply(db: Session = Depends(get_db)) -> dict:
         f"requestedAt={datetime.now(timezone.utc).isoformat()}\n"
         f"fromVersion={settings.app_version}\n"
         f"toVersion={target}\n"
+        f"mode={mode}\n"
+        f"hard={'1' if hard else '0'}\n"
         f"latestTag={info.get('latest_tag') or ''}\n"
         f"htmlUrl={info.get('html_url') or ''}\n"
     )
@@ -996,7 +1003,12 @@ def updates_apply(db: Session = Depends(get_db)) -> dict:
             {
                 "percent": 2,
                 "phase": "queued",
-                "message": "Ожидание host apply (systemd)…",
+                "message": (
+                    "Hard update в очереди (systemd): reset --hard, clean, build --no-cache…"
+                    if hard
+                    else "Ожидание host apply (systemd)…"
+                ),
+                "mode": mode,
                 "updatedAt": datetime.now(timezone.utc).isoformat(),
                 "done": False,
             },
@@ -1010,17 +1022,51 @@ def updates_apply(db: Session = Depends(get_db)) -> dict:
         from_version=settings.app_version,
         to_version=target,
         status="requested",
-        details={"release": info.get("html_url"), "mode": "host-marker"},
+        details={"release": info.get("html_url"), "mode": mode, "hard": hard},
     )
     db.add(history)
-    write_audit(db, "update.requested", entity_type="update_history", entity_id=history.id, details={"to": target})
+    write_audit(
+        db,
+        "update.requested",
+        entity_type="update_history",
+        entity_id=history.id,
+        details={"to": target, "mode": mode},
+    )
     db.commit()
     return {
         "ok": True,
         "history_id": history.id,
-        "message": "Обновление запрошено. Хост применит его через systemd (weba-update.path).",
+        "hard": hard,
+        "to_version": target,
+        "message": (
+            "Hard update запрошен: хост сбросит tracked-файлы, checkout тега и пересоберёт образы без кэша."
+            if hard
+            else "Обновление запрошено. Хост применит его через systemd (weba-update.path)."
+        ),
         "marker": str(marker),
     }
+
+
+@router.post("/settings/updates/apply")
+def updates_apply(db: Session = Depends(get_db)) -> dict:
+    """Request a host-side update (systemd path unit → scripts/apply-update.sh).
+
+    The API never talks to the Docker socket. It only writes data/update.requested.
+    """
+    return _request_host_update(db=db, hard=False)
+
+
+@router.post("/settings/updates/apply-hard")
+def updates_apply_hard(
+    to_version: str | None = Query(None, description="Optional tag, e.g. 1.1.6 or v1.1.6"),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Force host update even if versions match or a previous apply failed.
+
+    Host script uses git reset --hard / clean and docker compose build --no-cache.
+    Runtime state (data/, backups/, deploy/.env, configs/backend.env) is preserved.
+    """
+    return _request_host_update(db=db, hard=True, to_version=to_version)
 
 
 @router.get("/audit")

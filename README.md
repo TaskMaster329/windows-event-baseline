@@ -30,8 +30,9 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 | Data / uploads | `/opt/weba/data` |
 | Backups | `/opt/weba/backups` |
 | Service | `systemctl start\|stop\|restart\|reload\|status weba` |
-| Updates | UI → Настройки → «Проверить обновления» / «Обновить» |
-| Manual update | `sudo /opt/weba/scripts/manual-update.sh` (или `… v1.1.1`) |
+| Updates | UI → Настройки → «Проверить обновления» / «Обновить» / «Hard update» |
+| Manual update | `sudo /opt/weba/scripts/manual-update.sh` (или `… v1.1.6`) |
+| Hard update | `sudo /opt/weba/scripts/hard-update.sh` — если обычный апдейт застрял |
 
 ## Обновление
 
@@ -41,6 +42,8 @@ UI → **Настройки** → **Проверить обновления** �
 
 Нужен GitHub Release с тегом новее текущего `APP_VERSION`. Лог: `/opt/weba/data/update.log`.
 
+Если апдейт упал или git ругается на local changes → **Hard update** (reset + build без кэша).
+
 ### Вручную
 
 ```bash
@@ -48,7 +51,10 @@ UI → **Настройки** → **Проверить обновления** �
 sudo /opt/weba/scripts/manual-update.sh
 
 # конкретный тег
-sudo /opt/weba/scripts/manual-update.sh v1.1.1
+sudo /opt/weba/scripts/manual-update.sh v1.1.6
+
+# жёсткий апдейт (грязное дерево / failed apply)
+sudo /opt/weba/scripts/hard-update.sh
 ```
 
 Подробности и команды без скрипта: [docs/updates.md](docs/updates.md).
