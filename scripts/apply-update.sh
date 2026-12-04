@@ -42,6 +42,13 @@ trap cleanup EXIT
 echo "==== $(date -Is) update start ===="
 set_progress 5 queued "Host apply started"
 
+TARGET_VERSION=""
+if [[ -f "$MARKER" ]]; then
+  TARGET_VERSION="$(awk -F= '/^toVersion=/{print $2; exit}' "$MARKER" | tr -d '\r')"
+fi
+TARGET_VERSION="${TARGET_VERSION#v}"
+echo "target_version=${TARGET_VERSION:-unknown}"
+
 cd "$ROOT"
 PREV_IMAGES_FILE="${BACKUP_DIR}/previous-images.env"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -49,6 +56,11 @@ DUMP="${BACKUP_DIR}/pg_${stamp}.sql"
 
 set_progress 15 backup "Creating PostgreSQL backup"
 cd "$DEPLOY"
+# shellcheck disable=SC1091
+set -a
+# shellcheck source=/dev/null
+source .env
+set +a
 docker compose --env-file .env exec -T postgres \
   pg_dump -U "${POSTGRES_USER:-weba}" "${POSTGRES_DB:-weba}" > "$DUMP"
 docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || true
@@ -59,13 +71,31 @@ docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || t
   echo "FRONTEND_IMAGE_ID=$(docker compose --env-file .env images -q frontend | head -n1 || true)"
 } > "$PREV_IMAGES_FILE"
 
-set_progress 30 fetch "Fetching application sources"
+set_progress 30 fetch "Fetching release sources"
 if [[ -d "$ROOT/.git" ]]; then
+  git -C "$ROOT" fetch --tags --force origin
   git -C "$ROOT" fetch --depth 1 origin main
-  git -C "$ROOT" checkout -q FETCH_HEAD
-  echo "checkout=$(git -C "$ROOT" rev-parse HEAD)"
+  if [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1; then
+    git -C "$ROOT" checkout -q "v${TARGET_VERSION}"
+    echo "checkout=v${TARGET_VERSION}"
+  elif [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "${TARGET_VERSION}" >/dev/null 2>&1; then
+    git -C "$ROOT" checkout -q "${TARGET_VERSION}"
+    echo "checkout=${TARGET_VERSION}"
+  else
+    git -C "$ROOT" checkout -q FETCH_HEAD
+    echo "checkout=$(git -C "$ROOT" rev-parse HEAD) (tag missing, used main tip)"
+  fi
 else
   echo "WARN: no .git under ${ROOT}; rebuilding from existing tree"
+fi
+
+if [[ -n "$TARGET_VERSION" && -f "$DEPLOY/.env" ]]; then
+  if grep -q '^APP_VERSION=' "$DEPLOY/.env"; then
+    sed -i "s|^APP_VERSION=.*|APP_VERSION=${TARGET_VERSION}|" "$DEPLOY/.env"
+  else
+    echo "APP_VERSION=${TARGET_VERSION}" >> "$DEPLOY/.env"
+  fi
+  echo "APP_VERSION set to ${TARGET_VERSION}"
 fi
 
 set_progress 50 build "Building stack images"
