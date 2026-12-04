@@ -16,6 +16,23 @@
 
 ---
 
+## Hard update (если обычный апдейт застрял)
+
+Когда checkout ругается на local changes, остался half-finished merge/rebase, или UI пишет failed в `update.progress`:
+
+1. В UI → **Настройки** → **Hard update** (работает даже если «обновление не требуется»).
+2. Или на хосте:
+
+```bash
+sudo /opt/weba/scripts/hard-update.sh
+# или
+sudo /opt/weba/scripts/manual-update.sh --hard v1.1.6
+```
+
+Hard-режим: `git reset --hard` + `clean` (с исключениями для `data/`, `backups/`, `deploy/.env`), принудительный checkout тега, `docker compose build --no-cache --pull`, restart.
+
+---
+
 ## Ручное обновление
 
 Если кнопка недоступна, упал `update.log`, или нужно принудительно поставить конкретный тег.
@@ -30,6 +47,9 @@ sudo /opt/weba/scripts/manual-update.sh
 
 # конкретная версия
 sudo /opt/weba/scripts/manual-update.sh v1.1.1
+
+# жёсткий апдейт
+sudo /opt/weba/scripts/hard-update.sh
 ```
 
 Скрипт:

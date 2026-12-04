@@ -244,7 +244,12 @@ step_config() {
 
 step_service() {
   begin_step "Registering system service"
-  chmod 0755 "$INSTALL_DIR/scripts/systemd-exec.sh" "$INSTALL_DIR/scripts/apply-update.sh" "$INSTALL_DIR/scripts/install.sh"
+  chmod 0755 \
+    "$INSTALL_DIR/scripts/systemd-exec.sh" \
+    "$INSTALL_DIR/scripts/apply-update.sh" \
+    "$INSTALL_DIR/scripts/manual-update.sh" \
+    "$INSTALL_DIR/scripts/hard-update.sh" \
+    "$INSTALL_DIR/scripts/install.sh"
   install -m 0644 "$INSTALL_DIR/packaging/systemd/weba.service" /etc/systemd/system/weba.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.service" /etc/systemd/system/weba-update.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.path" /etc/systemd/system/weba-update.path

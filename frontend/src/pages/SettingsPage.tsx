@@ -64,6 +64,29 @@ export default function SettingsPage() {
     }
   }
 
+  async function applyHardUpdate() {
+    const target = updates?.latest_version || updates?.latest_tag || "latest";
+    if (
+      !confirm(
+        `Hard update на ${target}?\n\nСбросит локальные правки tracked-файлов (git reset --hard / clean), checkout релиза и пересоберёт образы без кэша.\nДанные data/, backups/ и deploy/.env сохраняются.\n\nИспользуйте, если обычное обновление застряло или checkout ругается на local changes.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api("/settings/updates/apply-hard", { method: "POST" });
+      setMessage(result.message || "Hard update запрошен");
+      await load();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createOrg(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -118,6 +141,7 @@ export default function SettingsPage() {
 
   const progress = updates?.progress;
   const showProgress = Boolean(updates?.update_pending || (progress && !progress.done));
+  const updateFailed = Boolean(progress?.done && (progress?.error || progress?.phase === "failed"));
   const canManageOrg = settings.role === "owner" || settings.role === "admin" || settings.user?.is_superadmin;
 
   return (
@@ -166,11 +190,27 @@ export default function SettingsPage() {
               Обновить
             </button>
           )}
+          <button
+            className="btn-ghost"
+            disabled={busy || updates?.update_pending || !(updates?.latest_version || updates?.latest_tag || updates?.configured)}
+            onClick={applyHardUpdate}
+            title="Принудительный reset + rebuild без кэша"
+          >
+            Hard update
+          </button>
         </div>
+        {updateFailed && (
+          <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            Прошлый апдейт завершился с ошибкой. Нажмите Hard update или на хосте:{" "}
+            <span className="font-mono">sudo /opt/weba/scripts/hard-update.sh</span>
+          </div>
+        )}
         {message && <div className="text-sm text-emerald-700">{message}</div>}
         {error && <div className="text-sm text-red-600">{error}</div>}
         <p className="text-xs text-slate-500">
-          Если кнопка недоступна: <span className="font-mono">sudo /opt/weba/scripts/manual-update.sh</span>
+          Обычное: <span className="font-mono">sudo /opt/weba/scripts/manual-update.sh</span>
+          {" · "}
+          Жёсткое: <span className="font-mono">sudo /opt/weba/scripts/hard-update.sh</span>
         </p>
       </div>
 
