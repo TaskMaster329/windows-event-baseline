@@ -195,9 +195,18 @@ fi
 
 set_progress 70 tls "Ensuring self-signed TLS certificate"
 bash "$ROOT/scripts/ensure-tls-cert.sh" || true
-# Migrate older .env that only had HTTP port mapping.
-if [[ -f "$DEPLOY/.env" ]] && ! grep -q '^WEBA_HTTP_PORT=' "$DEPLOY/.env"; then
-  echo "WEBA_HTTP_PORT=80" >> "$DEPLOY/.env"
+# Force HTTPS on 443 + HTTP redirect on 80 (migrate off legacy WEBA_PORT=8080).
+if [[ -f "$DEPLOY/.env" ]]; then
+  if grep -q '^WEBA_PORT=' "$DEPLOY/.env"; then
+    sed -i 's|^WEBA_PORT=.*|WEBA_PORT=443|' "$DEPLOY/.env"
+  else
+    echo "WEBA_PORT=443" >> "$DEPLOY/.env"
+  fi
+  if grep -q '^WEBA_HTTP_PORT=' "$DEPLOY/.env"; then
+    sed -i 's|^WEBA_HTTP_PORT=.*|WEBA_HTTP_PORT=80|' "$DEPLOY/.env"
+  else
+    echo "WEBA_HTTP_PORT=80" >> "$DEPLOY/.env"
+  fi
 fi
 
 set_progress 75 restart "Restarting weba service"
