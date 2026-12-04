@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -11,8 +13,36 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import Settings, get_settings
 from app.models import Organization, OrgMembership, User, new_id
+from app.services.storage import data_root
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+logger = logging.getLogger(__name__)
+
+# Never ship this as a live default in UI; kept only to detect legacy env leftovers.
+_INSECURE_BOOTSTRAP_PASSWORDS = frozenset({"", "changemenow!", "changeme", "admin", "password", "password123"})
+
+
+def _write_initial_credentials(email: str, password: str) -> str:
+    path = data_root() / "initial_admin_credentials.txt"
+    body = (
+        "# WEBA initial administrator credentials — delete this file after first login.\n"
+        f"email={email}\n"
+        f"password={password}\n"
+    )
+    path.write_text(body, encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return str(path)
+
+
+def resolve_bootstrap_password(settings: Settings) -> tuple[str, bool]:
+    """Return (password, generated). Empty/weak env value → generate a random one."""
+    raw = (settings.bootstrap_admin_password or "").strip()
+    if raw and raw.casefold() not in _INSECURE_BOOTSTRAP_PASSWORDS:
+        return raw, False
+    return secrets.token_urlsafe(18), True
 
 
 def hash_password(password: str) -> str:
@@ -53,24 +83,37 @@ def ensure_default_organization(db: Session, settings: Settings | None = None) -
 
 
 def bootstrap_auth(db: Session, settings: Settings | None = None) -> dict:
-    """Create default org + admin if missing. Idempotent."""
+    """Create default org + admin if missing. Idempotent.
+
+    If BOOTSTRAP_ADMIN_PASSWORD is empty or a known weak default, a random
+    password is generated and written once to data/initial_admin_credentials.txt.
+    """
     settings = settings or get_settings()
     org = ensure_default_organization(db, settings)
 
-    email = (settings.bootstrap_admin_email or "").strip().lower()
-    user = db.scalar(select(User).where(User.email == email)) if email else None
+    email = (settings.bootstrap_admin_email or "").strip().lower() or "admin@weba.local"
+    user = db.scalar(select(User).where(User.email == email))
     created_user = False
-    if user is None and email and settings.bootstrap_admin_password:
+    credentials_file = None
+    generated_password = False
+    if user is None:
+        password, generated_password = resolve_bootstrap_password(settings)
         user = User(
             email=email,
             full_name="Administrator",
-            password_hash=hash_password(settings.bootstrap_admin_password),
+            password_hash=hash_password(password),
             is_active=True,
             is_superadmin=True,
         )
         db.add(user)
         db.flush()
         created_user = True
+        credentials_file = _write_initial_credentials(email, password)
+        logger.warning(
+            "Bootstrap admin created (%s). Initial credentials written to %s — change password and delete the file.",
+            email,
+            credentials_file,
+        )
 
     membership_created = False
     if user is not None:
@@ -89,6 +132,8 @@ def bootstrap_auth(db: Session, settings: Settings | None = None) -> dict:
         "user_id": user.id if user else None,
         "created_user": created_user,
         "membership_created": membership_created,
+        "generated_password": generated_password,
+        "credentials_file": credentials_file,
     }
 
 

@@ -5,7 +5,7 @@ import { useAuth } from "../auth";
 
 export default function LoginPage() {
   const { authMode, token, setSession, ready } = useAuth();
-  const [email, setEmail] = useState("admin@weba.local");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -22,10 +22,12 @@ export default function LoginPage() {
       const result = await api("/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
+      setPassword("");
       setSession(result.access_token, result.user, result.organizations?.[0]?.id);
     } catch (err: any) {
+      setPassword("");
       setError(err.message || "Ошибка входа");
     } finally {
       setBusy(false);
@@ -34,7 +36,14 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top,#e8ece8,#f5f3ef_55%)] p-4 dark:bg-[radial-gradient(circle_at_top,#1a2330,#0f1419_60%)]">
-      <form className="panel w-full max-w-md space-y-4 p-6" onSubmit={onSubmit}>
+      <form
+        className="panel w-full max-w-md space-y-4 p-6"
+        onSubmit={onSubmit}
+        autoComplete="off"
+        data-lpignore="true"
+        data-1p-ignore="true"
+        data-bwignore="true"
+      >
         <div>
           <div className="text-xs uppercase tracking-[0.2em] text-slate-500">WEBA</div>
           <h1 className="text-2xl font-semibold">Вход</h1>
@@ -42,15 +51,32 @@ export default function LoginPage() {
             Каждая организация видит только свои хосты и анализы.
           </p>
         </div>
+        {/* Hidden decoys reduce aggressive browser/password-manager autofill into real fields. */}
+        <input type="text" name="username" autoComplete="username" className="hidden" tabIndex={-1} aria-hidden="true" />
+        <input type="password" name="password" autoComplete="current-password" className="hidden" tabIndex={-1} aria-hidden="true" />
         <label className="block text-sm">
           Email
-          <input className="input mt-1" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input
+            className="input mt-1"
+            type="text"
+            name="weba-login-id"
+            inputMode="email"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
         </label>
         <label className="block text-sm">
           Пароль
           <input
             className="input mt-1"
             type="password"
+            name="weba-login-secret"
+            autoComplete="new-password"
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}

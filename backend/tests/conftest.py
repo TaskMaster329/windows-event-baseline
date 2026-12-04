@@ -12,6 +12,7 @@ os.environ["BACKUP_DIR"] = str(Path(__file__).resolve().parent / "backups")
 os.environ["APP_VERSION"] = "1.0.0"
 os.environ["GITHUB_REPO"] = ""
 os.environ["AUTH_MODE"] = "none"
+os.environ["BOOTSTRAP_ADMIN_PASSWORD"] = "test-only-bootstrap-password"
 
 from app.config import get_settings
 from app.database import Base, get_engine, reset_engine
