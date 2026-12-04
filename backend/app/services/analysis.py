@@ -38,14 +38,22 @@ def get_or_create_host(
     profile_codes: list[str],
     os_version: str | None = None,
     description: str | None = None,
+    organization_id: str | None = None,
 ) -> Host:
     hostname = hostname.strip()
     if not hostname:
         raise ValueError("Hostname обязателен.")
     if not profile_codes:
         raise ValueError("Нужен хотя бы один Baseline-профиль.")
+    if not organization_id:
+        raise ValueError("organization_id обязателен.")
     normalized = normalize_hostname(hostname)
-    host = db.scalar(select(Host).where(Host.hostname_normalized == normalized))
+    host = db.scalar(
+        select(Host).where(
+            Host.organization_id == organization_id,
+            Host.hostname_normalized == normalized,
+        )
+    )
     profiles = list(
         db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(profile_codes))).all()
     )
@@ -55,7 +63,13 @@ def get_or_create_host(
         raise ValueError(f"Неизвестные профили: {', '.join(missing)}")
 
     if host is None:
-        host = Host(hostname=hostname, hostname_normalized=normalized, os_version=os_version, description=description)
+        host = Host(
+            organization_id=organization_id,
+            hostname=hostname,
+            hostname_normalized=normalized,
+            os_version=os_version,
+            description=description,
+        )
         db.add(host)
         db.flush()
         for index, profile in enumerate(profiles):
@@ -163,6 +177,7 @@ def run_analysis(
     original_filename: str | None = None,
     os_version: str | None = None,
     description: str | None = None,
+    organization_id: str | None = None,
 ) -> AnalysisRun:
     """Run one analysis for a host.
 
@@ -188,7 +203,14 @@ def run_analysis(
         parsed_parts.append((filename, parse_csv(raw)))
 
     parsed = merge_parse_results(parsed_parts)
-    host = get_or_create_host(db, hostname, profile_codes, os_version=os_version, description=description)
+    host = get_or_create_host(
+        db,
+        hostname,
+        profile_codes,
+        os_version=os_version,
+        description=description,
+        organization_id=organization_id,
+    )
     next_version = (
         db.scalar(select(func.coalesce(func.max(AnalysisRun.version_number), 0)).where(AnalysisRun.host_id == host.id))
         or 0

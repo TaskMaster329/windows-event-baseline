@@ -5,9 +5,11 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models import BaselineProfile, BaselineRequirement, BaselineVersion, EventCatalog, MitreTechnique
 from app.seed_data import EVENTS, MITRE, PROFILES
 from app.services.audit import write_audit
+from app.services.auth import bootstrap_auth
 
 
 def _snapshot_requirements(reqs: list[BaselineRequirement]) -> list[dict]:
@@ -168,11 +170,17 @@ def seed_database(db: Session) -> dict:
             )
             profile.current_version = 1
 
+    auth_info = bootstrap_auth(db, get_settings())
+
     write_audit(
         db,
         "seed.completed",
         entity_type="application",
-        details={"events": created_events, "requirements": created_requirements},
+        details={
+            "events": created_events,
+            "requirements": created_requirements,
+            "auth": auth_info,
+        },
     )
     db.commit()
     return {
@@ -180,4 +188,5 @@ def seed_database(db: Session) -> dict:
         "catalog_events": len(catalog_map),
         "created_events": created_events,
         "created_requirements": created_requirements,
+        "auth": auth_info,
     }

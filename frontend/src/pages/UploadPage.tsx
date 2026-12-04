@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, scoreLabel } from "../api";
 
@@ -31,6 +31,7 @@ export default function UploadPage() {
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     Promise.all([api("/baselines"), api("/hosts")])
@@ -229,11 +230,13 @@ export default function UploadPage() {
           className={`rounded-lg border-2 border-dashed p-8 text-center ${drag ? "border-accent bg-accent-soft/40" : "border-paper-200 dark:border-ink-700"}`}
           onDragOver={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setDrag(true);
           }}
           onDragLeave={() => setDrag(false)}
           onDrop={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setDrag(false);
             if (e.dataTransfer.files?.length) {
               setFiles((prev) => mergeFileLists(prev, e.dataTransfer.files));
@@ -242,19 +245,39 @@ export default function UploadPage() {
         >
           <div className="mb-2 text-sm font-medium">CSV Files *</div>
           <p className="mb-3 text-sm text-slate-500">
-            Несколько файлов за разные периоды → один хост, один анализ (объединение Event ID)
+            Несколько файлов за разные периоды → один хост, один анализ (объединение Event ID). Поддерживается столбец
+            event_source_windows_event_event_id.
           </p>
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            multiple
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                setFiles((prev) => mergeFileLists(prev, e.target.files!));
-              }
-              e.target.value = "";
-            }}
-          />
+          <div className="relative inline-block">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv,application/vnd.ms-excel"
+              multiple
+              className="pointer-events-none absolute inset-0 h-px w-px opacity-0"
+              tabIndex={-1}
+              onChange={(e) => {
+                const list = e.target.files;
+                if (list && list.length) {
+                  setFiles((prev) => mergeFileLists(prev, list));
+                }
+                // Allow selecting the same file again later.
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+            >
+              Выбрать файлы…
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Или перетащите CSV в эту область</p>
         </div>
         {!!files.length && (
           <div className="rounded-md border border-paper-200 p-3 text-sm dark:border-ink-700">
