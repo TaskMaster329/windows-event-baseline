@@ -87,7 +87,7 @@ sed -i 's/^APP_VERSION=.*/APP_VERSION=1.1.1/' deploy/.env
 systemctl restart weba
 
 # 5) проверка
-curl -fsS http://127.0.0.1:8080/api/health
+curl -fkSs https://127.0.0.1:443/api/health
 systemctl status weba --no-pager
 ```
 
@@ -99,7 +99,7 @@ systemctl status weba --no-pager
 cd /opt/weba
 git fetch --tags --force origin
 git reset --hard
-git clean -fd -e data -e backups -e deploy/.env -e configs/backend.env
+git clean -fd -e data -e backups -e deploy/.env -e deploy/certs -e configs/backend.env
 git checkout v1.1.1
 chmod a+x /opt/weba/scripts/*.sh
 ```
@@ -139,7 +139,7 @@ Settings → «Проверить обновления»:
    - обновляет `APP_VERSION` в `deploy/.env`
    - `docker compose build`
    - `systemctl restart weba`
-   - healthcheck `http://127.0.0.1:$WEBA_PORT/api/health`
+   - healthcheck `https://127.0.0.1:$WEBA_PORT/api/health` (`curl -k`, self-signed)
 4. При ошибке — restore dump и попытка отката
 
 ## Управление сервисом

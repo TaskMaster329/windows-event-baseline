@@ -123,6 +123,7 @@ if [[ -d "$ROOT/.git" ]]; then
     -e data \
     -e backups \
     -e deploy/.env \
+    -e deploy/certs \
     -e configs/backend.env \
     -e deploy/docker-compose.override.yml \
     || true
@@ -133,6 +134,7 @@ if [[ -d "$ROOT/.git" ]]; then
       -e data \
       -e backups \
       -e deploy/.env \
+      -e deploy/certs \
       -e configs/backend.env \
       -e deploy/docker-compose.override.yml \
       || true
@@ -191,6 +193,13 @@ if [[ -d "$ROOT/.git" ]]; then
   chmod 0664 "$ROOT/data/installed.commit" 2>/dev/null || true
 fi
 
+set_progress 70 tls "Ensuring self-signed TLS certificate"
+bash "$ROOT/scripts/ensure-tls-cert.sh" || true
+# Migrate older .env that only had HTTP port mapping.
+if [[ -f "$DEPLOY/.env" ]] && ! grep -q '^WEBA_HTTP_PORT=' "$DEPLOY/.env"; then
+  echo "WEBA_HTTP_PORT=80" >> "$DEPLOY/.env"
+fi
+
 set_progress 75 restart "Restarting weba service"
 if systemctl is-active --quiet weba.service 2>/dev/null; then
   systemctl restart weba.service
@@ -201,7 +210,7 @@ fi
 set_progress 90 health "Waiting for health check"
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fsS "http://127.0.0.1:${WEBA_PORT:-8080}/api/health" >/dev/null 2>&1; then
+  if curl -fkSs "https://127.0.0.1:${WEBA_PORT:-443}/api/health" >/dev/null 2>&1; then
     ok=1
     break
   fi

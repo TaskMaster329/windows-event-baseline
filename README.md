@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baseline/main/scripts/install.sh \
-  | sudo WEBA_PUBLIC_HOST='weba.example.local' WEBA_PORT=8080 bash
+  | sudo WEBA_PUBLIC_HOST='weba.example.local' WEBA_PORT=443 bash
 ```
 
 После установки:
@@ -24,7 +24,9 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 | Item | Path / command |
 |------|----------------|
 | App | `/opt/weba` |
-| UI | `http://<host>:8080/` |
+| UI | `https://<host>:443/` (self-signed TLS; браузер предупредит — это нормально) |
+| HTTP | `:80` → redirect на HTTPS |
+| TLS certs | `/opt/weba/deploy/certs/` (`ensure-tls-cert.sh`) |
 | Compose env | `/opt/weba/deploy/.env` |
 | Backend env | `/opt/weba/configs/backend.env` |
 | Data / uploads | `/opt/weba/data` |
@@ -96,7 +98,7 @@ cd deploy
 docker compose --env-file .env up -d --build
 ```
 
-UI: http://localhost:8080
+UI: https://localhost:443/ (self-signed → `curl -k https://localhost/api/health`)
 
 ## Что умеет приложение
 
