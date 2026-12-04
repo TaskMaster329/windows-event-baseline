@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Host-side updater triggered when data/update.requested appears.
+# Pattern adapted from Browser-Gateway (no code copied).
+set -euo pipefail
+
+ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"
+MARKER="${ROOT}/data/update.requested"
+PROGRESS="${ROOT}/data/update.progress"
+LOG="${ROOT}/data/update.log"
+BACKUP_DIR="${ROOT}/backups"
+DEPLOY="${ROOT}/deploy"
+
+mkdir -p "$ROOT/data" "$BACKUP_DIR"
+exec >>"$LOG" 2>&1
+
+set_progress() {
+  local pct="$1" phase="$2" msg="$3"
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"percent":%s,"phase":"%s","message":"%s","updatedAt":"%s","done":false}\n' \
+    "$pct" "$phase" "$msg" "$ts" > "$PROGRESS"
+  echo "[progress] ${pct}% ${phase}: ${msg}"
+}
+
+cleanup() {
+  local ec=$?
+  rm -f "$MARKER"
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ $ec -eq 0 ]]; then
+    printf '{"percent":100,"phase":"complete","message":"Update finished","updatedAt":"%s","done":true}\n' \
+      "$ts" > "$PROGRESS"
+  else
+    printf '{"percent":0,"phase":"failed","message":"Update failed (exit %s) — see update.log","updatedAt":"%s","done":true,"error":"exit %s"}\n' \
+      "$ec" "$ts" "$ec" > "$PROGRESS"
+  fi
+  echo "==== $(date -Is) update finished exit=${ec} ===="
+  exit "$ec"
+}
+trap cleanup EXIT
+
+echo "==== $(date -Is) update start ===="
+set_progress 5 queued "Host apply started"
+
+cd "$ROOT"
+PREV_IMAGES_FILE="${BACKUP_DIR}/previous-images.env"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+DUMP="${BACKUP_DIR}/pg_${stamp}.sql"
+
+set_progress 15 backup "Creating PostgreSQL backup"
+cd "$DEPLOY"
+docker compose --env-file .env exec -T postgres \
+  pg_dump -U "${POSTGRES_USER:-weba}" "${POSTGRES_DB:-weba}" > "$DUMP"
+docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || true
+
+# Remember currently running image IDs for rollback.
+{
+  echo "API_IMAGE_ID=$(docker compose --env-file .env images -q api | head -n1 || true)"
+  echo "FRONTEND_IMAGE_ID=$(docker compose --env-file .env images -q frontend | head -n1 || true)"
+} > "$PREV_IMAGES_FILE"
+
+set_progress 30 fetch "Fetching application sources"
+if [[ -d "$ROOT/.git" ]]; then
+  git -C "$ROOT" fetch --depth 1 origin main
+  git -C "$ROOT" checkout -q FETCH_HEAD
+  echo "checkout=$(git -C "$ROOT" rev-parse HEAD)"
+else
+  echo "WARN: no .git under ${ROOT}; rebuilding from existing tree"
+fi
+
+set_progress 50 build "Building stack images"
+cd "$DEPLOY"
+docker compose --env-file .env build
+
+if [[ -d "$ROOT/.git" ]]; then
+  git -C "$ROOT" rev-parse HEAD > "$ROOT/data/installed.commit"
+  chmod 0664 "$ROOT/data/installed.commit" 2>/dev/null || true
+fi
+
+set_progress 75 restart "Restarting weba service"
+if systemctl is-active --quiet weba.service 2>/dev/null; then
+  systemctl restart weba.service
+else
+  docker compose --env-file .env up -d --remove-orphans
+fi
+
+set_progress 90 health "Waiting for health check"
+ok=0
+for _ in $(seq 1 40); do
+  if curl -fsS "http://127.0.0.1:${WEBA_PORT:-8080}/api/health" >/dev/null 2>&1; then
+    ok=1
+    break
+  fi
+  sleep 3
+done
+
+if [[ "$ok" != "1" ]]; then
+  echo "Health check failed — attempting rollback"
+  set_progress 95 rollback "Restoring database and previous stack"
+  if [[ -f "$DUMP" ]]; then
+    docker compose --env-file .env exec -T postgres \
+      psql -U "${POSTGRES_USER:-weba}" -d "${POSTGRES_DB:-weba}" \
+      -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" || true
+    docker compose --env-file .env exec -T postgres \
+      psql -U "${POSTGRES_USER:-weba}" -d "${POSTGRES_DB:-weba}" < "$DUMP" || true
+  fi
+  if [[ -d "$ROOT/.git" ]] && [[ -f "$ROOT/data/installed.commit.bak" ]]; then
+    git -C "$ROOT" checkout -q "$(cat "$ROOT/data/installed.commit.bak")" || true
+    docker compose --env-file .env build || true
+  fi
+  systemctl restart weba.service 2>/dev/null || docker compose --env-file .env up -d --remove-orphans || true
+  exit 1
+fi
+
+if [[ -f "$ROOT/data/installed.commit" ]]; then
+  cp "$ROOT/data/installed.commit" "$ROOT/data/installed.commit.bak" || true
+fi
+
+echo "update ok dump=${DUMP}"

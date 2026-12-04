@@ -1,0 +1,790 @@
+"""REST API for the compliance analyzer."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.config import get_settings
+from app.database import get_db
+from app.domain import CATALOG_NOTICE, SEVERITIES
+from app.models import (
+    AnalysisDiff,
+    AnalysisRun,
+    AuditLog,
+    BaselineProfile,
+    BaselineRequirement,
+    EventCatalog,
+    Host,
+    HostProfileAssignment,
+    MitreTechnique,
+    UpdateHistory,
+)
+from app.schemas import (
+    CatalogCreate,
+    CatalogUpdate,
+    HostUpdate,
+    ProfileCreate,
+    ProfileUpdate,
+    RequirementIn,
+)
+from app.services.analysis import run_analysis, serialize_host, serialize_run
+from app.services.audit import write_audit
+from app.services.baselines import (
+    add_requirement,
+    compare_baseline_versions,
+    create_profile,
+    delete_profile,
+    delete_requirement,
+    export_profile,
+    import_profile,
+    update_profile,
+    update_requirement,
+)
+from app.services.diffing import compare_snapshots
+from app.services.exporting import EXPORTERS, build_report_payload
+from app.services.github_updates import GitHubError, check_update
+from app.services.storage import storage_stats
+from app.services.update_plan import validate_tag
+
+router = APIRouter()
+
+
+def _err(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/health")
+def health(db: Session = Depends(get_db)) -> dict:
+    db.execute(select(1))
+    return {"status": "ok", "version": get_settings().app_version}
+
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db)) -> dict:
+    hosts = db.scalars(select(Host).options(selectinload(Host.assignments).selectinload(HostProfileAssignment.profile), selectinload(Host.runs))).all()
+    host_payloads = [serialize_host(host) for host in hosts]
+    analyzed = [item for item in host_payloads if item["last_score"] is not None]
+    avg = None
+    if analyzed:
+        avg = round(sum(item["last_score"] for item in analyzed) / len(analyzed), 2)
+    recent = db.scalars(
+        select(AnalysisRun).options(selectinload(AnalysisRun.host)).order_by(AnalysisRun.analyzed_at.desc()).limit(10)
+    ).all()
+    return {
+        "host_count": len(hosts),
+        "analyzed_host_count": len(analyzed),
+        "average_compliance": avg,
+        "critical_missing_total": sum(item["last_critical_missing"] for item in analyzed),
+        "high_missing_total": sum(item["last_high_missing"] for item in analyzed),
+        "unknown_total": sum(
+            (
+                sorted(host.runs, key=lambda run: run.version_number)[-1].unknown_count
+                if host.runs
+                else 0
+            )
+            for host in hosts
+        ),
+        "hosts_with_regression": sum(
+            1 for item in analyzed if (item.get("score_delta") or 0) < 0 or item["compliance_status"] == "critical_gap"
+        ),
+        "recent_uploads": [serialize_run(run) for run in recent],
+        "hosts": host_payloads,
+    }
+
+
+@router.get("/hosts")
+def list_hosts(q: str | None = None, db: Session = Depends(get_db)) -> list[dict]:
+    hosts = db.scalars(
+        select(Host).options(
+            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+            selectinload(Host.runs),
+        )
+    ).all()
+    items = [serialize_host(host) for host in hosts]
+    if q:
+        needle = q.casefold()
+        items = [
+            item
+            for item in items
+            if needle in item["hostname"].casefold()
+            or any(needle in profile["code"].casefold() or needle in profile["name"].casefold() for profile in item["profiles"])
+        ]
+    return items
+
+
+@router.get("/hosts/{host_id}")
+def get_host(host_id: str, db: Session = Depends(get_db)) -> dict:
+    host = db.scalar(
+        select(Host)
+        .where(Host.id == host_id)
+        .options(
+            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+            selectinload(Host.runs).selectinload(AnalysisRun.events),
+        )
+    )
+    if host is None:
+        raise HTTPException(404, "Хост не найден")
+    payload = serialize_host(host)
+    payload["runs"] = [serialize_run(run) for run in sorted(host.runs, key=lambda item: item.version_number, reverse=True)]
+    latest = sorted(host.runs, key=lambda item: item.version_number, reverse=True)
+    if latest:
+        payload["current_issues"] = [
+            {
+                "event_id": event.event_id,
+                "name": event.name,
+                "severity": event.severity,
+                "status": event.status,
+                "channel": event.channel,
+            }
+            for event in latest[0].events
+            if event.status == "missing" and event.mandatory
+        ]
+    else:
+        payload["current_issues"] = []
+    return payload
+
+
+@router.patch("/hosts/{host_id}")
+def patch_host(host_id: str, body: HostUpdate, db: Session = Depends(get_db)) -> dict:
+    host = db.scalar(
+        select(Host)
+        .where(Host.id == host_id)
+        .options(selectinload(Host.assignments).selectinload(HostProfileAssignment.profile), selectinload(Host.runs))
+    )
+    if host is None:
+        raise HTTPException(404, "Хост не найден")
+    if body.os_version is not None:
+        host.os_version = body.os_version
+    if body.description is not None:
+        host.description = body.description
+    if body.profile_codes is not None:
+        profiles = list(db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(body.profile_codes))).all())
+        if len(profiles) != len(set(body.profile_codes)):
+            raise HTTPException(400, "Один или несколько профилей не найдены")
+        host.assignments.clear()
+        db.flush()
+        for index, profile in enumerate(profiles):
+            db.add(HostProfileAssignment(host_id=host.id, profile_id=profile.id, is_primary=index == 0))
+    write_audit(db, "host.updated", entity_type="host", entity_id=host.id)
+    db.commit()
+    return get_host(host_id, db)
+
+
+@router.post("/upload")
+async def upload_csv(
+    hostname: str = Form(...),
+    profile_codes: str = Form(...),
+    file: UploadFile = File(...),
+    os_version: str | None = Form(None),
+    description: str | None = Form(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    settings = get_settings()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Файл пуст")
+    if len(raw) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(400, f"Файл больше лимита {settings.max_upload_mb} МБ")
+    codes = [item.strip() for item in profile_codes.replace(";", ",").split(",") if item.strip()]
+    try:
+        run = run_analysis(
+            db,
+            hostname=hostname,
+            profile_codes=codes,
+            csv_bytes=raw,
+            original_filename=file.filename or "upload.csv",
+            os_version=os_version,
+            description=description,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return serialize_run(run)
+
+
+@router.get("/analyses")
+def list_analyses(host_id: str | None = None, db: Session = Depends(get_db)) -> list[dict]:
+    stmt = select(AnalysisRun).options(selectinload(AnalysisRun.host)).order_by(AnalysisRun.analyzed_at.desc())
+    if host_id:
+        stmt = stmt.where(AnalysisRun.host_id == host_id)
+    return [serialize_run(run) for run in db.scalars(stmt.limit(200)).all()]
+
+
+@router.get("/analyses/{run_id}")
+def get_analysis(run_id: str, db: Session = Depends(get_db)) -> dict:
+    run = db.scalar(
+        select(AnalysisRun)
+        .where(AnalysisRun.id == run_id)
+        .options(
+            selectinload(AnalysisRun.host),
+            selectinload(AnalysisRun.events),
+            selectinload(AnalysisRun.recommendations),
+            selectinload(AnalysisRun.snapshot),
+        )
+    )
+    if run is None:
+        raise HTTPException(404, "Анализ не найден")
+    payload = serialize_run(run)
+    payload["events"] = [
+        {
+            "id": event.id,
+            "status": event.status,
+            "event_id": event.event_id,
+            "channel": event.channel,
+            "provider": event.provider,
+            "name": event.name,
+            "severity": event.severity,
+            "mandatory": event.mandatory,
+            "applicable": event.applicable,
+            "category": event.category,
+            "subcategory": event.subcategory,
+            "description": event.description,
+            "inclusion_reason": event.inclusion_reason,
+            "absence_impact": event.absence_impact,
+            "audit_recommendation": event.audit_recommendation,
+            "doc_url": event.doc_url,
+            "source": event.source,
+            "mitre_technique_id": event.mitre_technique_id,
+            "ambiguity": event.ambiguity,
+            "ambiguity_note": event.ambiguity_note,
+            "profile_codes": event.profile_codes or [],
+        }
+        for event in run.events
+    ]
+    payload["recommendations"] = [
+        {
+            "id": item.id,
+            "event_id": item.event_id,
+            "category": item.category,
+            "text": item.text,
+            "basis": item.basis,
+            "analysis_event_id": item.analysis_event_id,
+        }
+        for item in run.recommendations
+    ]
+    auto_diff = db.scalar(
+        select(AnalysisDiff).where(AnalysisDiff.run_id == run.id, AnalysisDiff.is_auto.is_(True)).order_by(AnalysisDiff.created_at.desc())
+    )
+    payload["diff"] = auto_diff.payload if auto_diff else None
+    return payload
+
+
+@router.get("/analyses/{run_id}/diff")
+def get_diff(run_id: str, base_run_id: str | None = None, db: Session = Depends(get_db)) -> dict:
+    run = db.scalar(select(AnalysisRun).where(AnalysisRun.id == run_id).options(selectinload(AnalysisRun.snapshot)))
+    if run is None or run.snapshot is None:
+        raise HTTPException(404, "Анализ не найден")
+    if base_run_id:
+        base = db.scalar(select(AnalysisRun).where(AnalysisRun.id == base_run_id).options(selectinload(AnalysisRun.snapshot)))
+    else:
+        base = db.scalar(
+            select(AnalysisRun)
+            .where(AnalysisRun.host_id == run.host_id, AnalysisRun.version_number < run.version_number)
+            .order_by(AnalysisRun.version_number.desc())
+            .options(selectinload(AnalysisRun.snapshot))
+        )
+    current = {
+        "detected": run.snapshot.detected,
+        "requirements": run.snapshot.requirements,
+        "baseline_versions": run.snapshot.baseline_versions,
+    }
+    previous = None
+    prev_score = None
+    if base and base.snapshot:
+        previous = {
+            "detected": base.snapshot.detected,
+            "requirements": base.snapshot.requirements,
+            "baseline_versions": base.snapshot.baseline_versions,
+        }
+        prev_score = base.compliance_score
+    return compare_snapshots(previous, current, prev_score, run.compliance_score)
+
+
+@router.get("/analyses/{run_id}/export/{fmt}")
+def export_analysis(run_id: str, fmt: str, db: Session = Depends(get_db)) -> Response:
+    if fmt not in EXPORTERS:
+        raise HTTPException(400, "Формат: json, csv, xlsx, html, pdf")
+    detail = get_analysis(run_id, db)
+    payload = build_report_payload(detail, detail["events"], detail["recommendations"], detail.get("diff"))
+    media, ext, exporter = EXPORTERS[fmt]
+    data = exporter(payload)
+    filename = f"{detail.get('hostname') or 'host'}_v{detail['version_number']}.{ext}"
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/baselines")
+def list_baselines(db: Session = Depends(get_db)) -> list[dict]:
+    profiles = db.scalars(select(BaselineProfile).options(selectinload(BaselineProfile.requirements))).all()
+    result = []
+    for profile in profiles:
+        host_count = db.scalar(
+            select(func.count()).select_from(HostProfileAssignment).where(HostProfileAssignment.profile_id == profile.id)
+        )
+        result.append(
+            {
+                "id": profile.id,
+                "code": profile.code,
+                "name": profile.name,
+                "description": profile.description,
+                "is_builtin": profile.is_builtin,
+                "current_version": profile.current_version,
+                "requirement_count": len(profile.requirements),
+                "host_count": host_count or 0,
+                "created_at": profile.created_at,
+                "updated_at": profile.updated_at,
+            }
+        )
+    return result
+
+
+@router.post("/baselines")
+def create_baseline(body: ProfileCreate, db: Session = Depends(get_db)) -> dict:
+    try:
+        profile = create_profile(db, body.code, body.name, body.description)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"id": profile.id, "code": profile.code, "name": profile.name}
+
+
+@router.get("/baselines/{profile_id}")
+def get_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
+    profile = db.scalar(
+        select(BaselineProfile)
+        .where(BaselineProfile.id == profile_id)
+        .options(selectinload(BaselineProfile.requirements), selectinload(BaselineProfile.versions))
+    )
+    if profile is None:
+        raise HTTPException(404, "Профиль не найден")
+    return {
+        "id": profile.id,
+        "code": profile.code,
+        "name": profile.name,
+        "description": profile.description,
+        "is_builtin": profile.is_builtin,
+        "current_version": profile.current_version,
+        "requirements": [
+            {
+                "id": item.id,
+                "profile_id": item.profile_id,
+                "event_id": item.event_id,
+                "channel": item.channel,
+                "provider": item.provider,
+                "name": item.name,
+                "description": item.description,
+                "category": item.category,
+                "subcategory": item.subcategory,
+                "severity": item.severity,
+                "mandatory": item.mandatory,
+                "applicable": item.applicable,
+                "applicability": item.applicability,
+                "inclusion_reason": item.inclusion_reason,
+                "absence_impact": item.absence_impact,
+                "audit_recommendation": item.audit_recommendation,
+                "doc_url": item.doc_url,
+                "source": item.source,
+                "mitre_technique_id": item.mitre_technique_id,
+                "is_builtin": item.is_builtin,
+                "updated_at": item.updated_at,
+            }
+            for item in profile.requirements
+        ],
+        "versions": [
+            {
+                "id": item.id,
+                "version_number": item.version_number,
+                "changelog": item.changelog,
+                "created_at": item.created_at,
+            }
+            for item in sorted(profile.versions, key=lambda row: row.version_number, reverse=True)
+        ],
+    }
+
+
+@router.patch("/baselines/{profile_id}")
+def patch_baseline(profile_id: str, body: ProfileUpdate, db: Session = Depends(get_db)) -> dict:
+    try:
+        update_profile(db, profile_id, body.name, body.description)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return get_baseline(profile_id, db)
+
+
+@router.delete("/baselines/{profile_id}")
+def remove_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        delete_profile(db, profile_id)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"ok": True}
+
+
+@router.post("/baselines/{profile_id}/requirements")
+def create_requirement(profile_id: str, body: RequirementIn, db: Session = Depends(get_db)) -> dict:
+    try:
+        req = add_requirement(db, profile_id, body.model_dump())
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"id": req.id, "event_id": req.event_id}
+
+
+@router.patch("/requirements/{requirement_id}")
+def patch_requirement(requirement_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
+    try:
+        req = update_requirement(db, requirement_id, body)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"id": req.id, "severity": req.severity, "mandatory": req.mandatory}
+
+
+@router.delete("/requirements/{requirement_id}")
+def remove_requirement(requirement_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        delete_requirement(db, requirement_id)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"ok": True}
+
+
+@router.get("/baselines/{profile_id}/export")
+def baseline_export(profile_id: str, db: Session = Depends(get_db)) -> Response:
+    try:
+        payload = export_profile(db, profile_id)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{payload["code"]}.json"'})
+
+
+@router.post("/baselines/import")
+async def baseline_import(file: UploadFile = File(...), replace: bool = Form(False), db: Session = Depends(get_db)) -> dict:
+    payload = json.loads((await file.read()).decode("utf-8"))
+    try:
+        profile = import_profile(db, payload, replace=replace)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    return {"id": profile.id, "code": profile.code, "requirement_count": len(profile.requirements)}
+
+
+@router.get("/baselines/{profile_id}/versions/diff")
+def baseline_version_diff(profile_id: str, left: int = Query(...), right: int = Query(...), db: Session = Depends(get_db)) -> dict:
+    try:
+        return compare_baseline_versions(db, profile_id, left, right)
+    except ValueError as exc:
+        raise _err(exc) from exc
+
+
+@router.get("/events")
+def list_events(
+    q: str | None = None,
+    category: str | None = None,
+    mitre: str | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    rows = db.scalars(select(EventCatalog).order_by(EventCatalog.event_id, EventCatalog.channel)).all()
+    reqs = db.scalars(select(BaselineRequirement).options(selectinload(BaselineRequirement.profile))).all()
+    profiles_by_event: dict[str, set[str]] = {}
+    for req in reqs:
+        key = f"{req.event_id}|{req.channel}|{req.provider}"
+        profiles_by_event.setdefault(key, set()).add(req.profile.code)
+    items = []
+    for row in rows:
+        key = f"{row.event_id}|{row.channel}|{row.provider}"
+        item = {
+            "id": row.id,
+            "event_id": row.event_id,
+            "channel": row.channel,
+            "provider": row.provider,
+            "name": row.name,
+            "description": row.description,
+            "category": row.category,
+            "subcategory": row.subcategory,
+            "default_severity": row.default_severity,
+            "audit_recommendation": row.audit_recommendation,
+            "doc_url": row.doc_url,
+            "source": row.source,
+            "source_confidence": row.source_confidence,
+            "mitre_technique_id": row.mitre_technique_id,
+            "notes": row.notes,
+            "is_builtin": row.is_builtin,
+            "baseline_profiles": sorted(profiles_by_event.get(key, set())),
+        }
+        if category and category.casefold() not in item["category"].casefold():
+            continue
+        if mitre and (item["mitre_technique_id"] or "").casefold() != mitre.casefold():
+            continue
+        if q:
+            needle = q.casefold()
+            blob = f"{item['event_id']} {item['name']} {item['category']} {item['mitre_technique_id'] or ''} {item['channel']}".casefold()
+            if needle not in blob:
+                continue
+        items.append(item)
+    return {"notice": CATALOG_NOTICE, "items": items, "count": len(items)}
+
+
+@router.get("/events/{event_id}")
+def get_event(event_id: str, db: Session = Depends(get_db)) -> dict:
+    row = db.get(EventCatalog, event_id)
+    if row is None:
+        raise HTTPException(404, "Событие не найдено")
+    mitre = db.get(MitreTechnique, row.mitre_technique_id) if row.mitre_technique_id else None
+    return {
+        "id": row.id,
+        "event_id": row.event_id,
+        "channel": row.channel,
+        "provider": row.provider,
+        "name": row.name,
+        "description": row.description,
+        "category": row.category,
+        "subcategory": row.subcategory,
+        "default_severity": row.default_severity,
+        "audit_recommendation": row.audit_recommendation,
+        "doc_url": row.doc_url,
+        "source": row.source,
+        "source_confidence": row.source_confidence,
+        "mitre_technique_id": row.mitre_technique_id,
+        "notes": row.notes,
+        "is_builtin": row.is_builtin,
+        "mitre": None
+        if mitre is None
+        else {
+            "technique_id": mitre.technique_id,
+            "name": mitre.name,
+            "tactic": mitre.tactic,
+            "description": mitre.description,
+            "detection_notes": mitre.detection_notes,
+            "url": mitre.url,
+        },
+    }
+
+
+@router.post("/events")
+def create_event(body: CatalogCreate, db: Session = Depends(get_db)) -> dict:
+    if body.default_severity not in SEVERITIES:
+        raise HTTPException(400, "Некорректная критичность")
+    exists = db.scalar(
+        select(EventCatalog).where(
+            EventCatalog.event_id == body.event_id,
+            EventCatalog.channel == (body.channel or ""),
+            EventCatalog.provider == (body.provider or ""),
+        )
+    )
+    if exists:
+        raise HTTPException(400, "Такое событие уже есть в каталоге")
+    row = EventCatalog(**body.model_dump(), is_builtin=False)
+    db.add(row)
+    write_audit(db, "catalog.created", entity_type="event_catalog", entity_id=row.id)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "event_id": row.event_id}
+
+
+@router.patch("/events/{event_id}")
+def patch_event(event_id: str, body: CatalogUpdate, db: Session = Depends(get_db)) -> dict:
+    row = db.get(EventCatalog, event_id)
+    if row is None:
+        raise HTTPException(404, "Событие не найдено")
+    for key, value in body.model_dump(exclude_unset=True).items():
+        setattr(row, key, value)
+    write_audit(db, "catalog.updated", entity_type="event_catalog", entity_id=row.id)
+    db.commit()
+    return get_event(event_id, db)
+
+
+@router.get("/mitre")
+def list_mitre(db: Session = Depends(get_db)) -> list[dict]:
+    techniques = db.scalars(select(MitreTechnique).order_by(MitreTechnique.technique_id)).all()
+    events = db.scalars(select(EventCatalog)).all()
+    by_tech: dict[str, list[dict]] = {}
+    for event in events:
+        if not event.mitre_technique_id:
+            continue
+        by_tech.setdefault(event.mitre_technique_id, []).append(
+            {"event_id": event.event_id, "channel": event.channel, "name": event.name, "id": event.id}
+        )
+    return [
+        {
+            "technique_id": item.technique_id,
+            "name": item.name,
+            "tactic": item.tactic,
+            "description": item.description,
+            "detection_notes": item.detection_notes,
+            "url": item.url,
+            "related_events": by_tech.get(item.technique_id, []),
+        }
+        for item in techniques
+    ]
+
+
+@router.get("/settings")
+def settings_view(db: Session = Depends(get_db)) -> dict:
+    settings = get_settings()
+    ok = True
+    try:
+        db.execute(select(1))
+    except Exception:
+        ok = False
+    return {
+        "application_name": "Windows Event Baseline Compliance Analyzer",
+        "app_version": settings.app_version,
+        "github_repo": settings.github_repo,
+        "database_ok": ok,
+        "storage": storage_stats(),
+        "auth_mode": settings.auth_mode,
+        "catalog_notice": CATALOG_NOTICE,
+    }
+
+
+def _update_marker_path():
+    from pathlib import Path
+
+    from app.services.storage import data_root
+
+    return Path(data_root()) / "update.requested"
+
+
+def _update_progress_path():
+    from pathlib import Path
+
+    from app.services.storage import data_root
+
+    return Path(data_root()) / "update.progress"
+
+
+def _read_update_progress() -> dict | None:
+    path = _update_progress_path()
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+@router.get("/settings/updates")
+def updates_status(db: Session = Depends(get_db)) -> dict:
+    settings = get_settings()
+    try:
+        payload = check_update(settings.github_repo, settings.app_version, settings.github_token)
+    except GitHubError as exc:
+        payload = {
+            "configured": bool(settings.github_repo),
+            "current_version": settings.app_version,
+            "update_available": False,
+            "error": str(exc),
+            "message": "Проверка обновлений не удалась.",
+        }
+    marker = _update_marker_path()
+    payload["update_pending"] = marker.exists()
+    payload["progress"] = _read_update_progress()
+    history = db.scalars(select(UpdateHistory).order_by(UpdateHistory.requested_at.desc()).limit(10)).all()
+    payload["history"] = [
+        {
+            "id": item.id,
+            "requested_at": item.requested_at,
+            "finished_at": item.finished_at,
+            "from_version": item.from_version,
+            "to_version": item.to_version,
+            "status": item.status,
+            "backup_path": item.backup_path,
+            "details": item.details,
+        }
+        for item in history
+    ]
+    return payload
+
+
+@router.post("/settings/updates/check")
+def updates_check(db: Session = Depends(get_db)) -> dict:
+    write_audit(db, "update.checked", entity_type="application")
+    db.commit()
+    return updates_status(db)
+
+
+@router.post("/settings/updates/apply")
+def updates_apply(db: Session = Depends(get_db)) -> dict:
+    """Request a host-side update (systemd path unit → scripts/apply-update.sh).
+
+    The API never talks to the Docker socket. It only writes data/update.requested.
+    """
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    settings = get_settings()
+    if not settings.github_repo:
+        raise HTTPException(400, "GITHUB_REPO не задан")
+    try:
+        info = check_update(settings.github_repo, settings.app_version, settings.github_token)
+    except GitHubError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not info.get("update_available"):
+        raise HTTPException(409, info.get("message") or "Обновление не требуется")
+
+    target = validate_tag(info.get("latest_tag") or info.get("latest_version") or "")
+    marker = _update_marker_path()
+    progress = _update_progress_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    # Remove first so systemd PathChanged re-fires even if a previous request stuck.
+    marker.unlink(missing_ok=True)
+    body = (
+        f"requestedAt={datetime.now(timezone.utc).isoformat()}\n"
+        f"fromVersion={settings.app_version}\n"
+        f"toVersion={target}\n"
+        f"latestTag={info.get('latest_tag') or ''}\n"
+        f"htmlUrl={info.get('html_url') or ''}\n"
+    )
+    marker.write_text(body, encoding="utf-8")
+    progress.write_text(
+        json.dumps(
+            {
+                "percent": 2,
+                "phase": "queued",
+                "message": "Ожидание host apply (systemd)…",
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+                "done": False,
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    history = UpdateHistory(
+        from_version=settings.app_version,
+        to_version=target,
+        status="requested",
+        details={"release": info.get("html_url"), "mode": "host-marker"},
+    )
+    db.add(history)
+    write_audit(db, "update.requested", entity_type="update_history", entity_id=history.id, details={"to": target})
+    db.commit()
+    return {
+        "ok": True,
+        "history_id": history.id,
+        "message": "Обновление запрошено. Хост применит его через systemd (weba-update.path).",
+        "marker": str(marker),
+    }
+
+
+@router.get("/audit")
+def audit_log(db: Session = Depends(get_db)) -> list[dict]:
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(100)).all()
+    return [
+        {
+            "id": row.id,
+            "created_at": row.created_at,
+            "action": row.action,
+            "entity_type": row.entity_type,
+            "entity_id": row.entity_id,
+            "details": row.details,
+        }
+        for row in rows
+    ]

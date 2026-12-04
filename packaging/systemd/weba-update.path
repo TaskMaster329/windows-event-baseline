@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch WEBA update requests
+
+[Path]
+PathChanged=/opt/weba/data/update.requested
+Unit=weba-update.service
+
+[Install]
+WantedBy=multi-user.target
