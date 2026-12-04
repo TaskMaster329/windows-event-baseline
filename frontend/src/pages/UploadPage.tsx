@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { api } from "../api";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { api, scoreLabel } from "../api";
 
 function mergeFileLists(current: File[], incoming: FileList | File[]) {
   const next = [...current];
@@ -17,7 +17,12 @@ function mergeFileLists(current: File[], incoming: FileList | File[]) {
 
 export default function UploadPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [profiles, setProfiles] = useState<any[]>([]);
+  const [hosts, setHosts] = useState<any[]>([]);
+  const [mode, setMode] = useState<"existing" | "new">("existing");
+  const [hostId, setHostId] = useState("");
+  const [hostQuery, setHostQuery] = useState("");
   const [hostname, setHostname] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [osVersion, setOsVersion] = useState("");
@@ -28,22 +33,59 @@ export default function UploadPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api("/baselines").then((items) => {
-      setProfiles(items);
-      const preferred = items.find((item: any) => item.code === "member_server") || items[0];
-      if (preferred) setSelected([preferred.code]);
+    Promise.all([api("/baselines"), api("/hosts")])
+      .then(([baselineItems, hostItems]) => {
+        setProfiles(baselineItems);
+        setHosts(hostItems);
+        const preferred = baselineItems.find((item: any) => item.code === "member_server") || baselineItems[0];
+        if (preferred) setSelected([preferred.code]);
+
+        const preset = searchParams.get("host");
+        if (preset) {
+          const found = hostItems.find((item: any) => item.id === preset);
+          if (found) {
+            setMode("existing");
+            applyHost(found);
+            return;
+          }
+        }
+        if (hostItems.length === 0) {
+          setMode("new");
+        }
+      })
+      .catch((err) => setError(err.message));
+  }, [searchParams]);
+
+  function applyHost(host: any) {
+    setHostId(host.id);
+    setHostname(host.hostname || "");
+    setOsVersion(host.os_version || "");
+    setDescription(host.description || "");
+    const codes = (host.profiles || []).map((item: any) => item.code);
+    if (codes.length) setSelected(codes);
+  }
+
+  const filteredHosts = useMemo(() => {
+    const needle = hostQuery.trim().toLowerCase();
+    if (!needle) return hosts;
+    return hosts.filter((host) => {
+      const profilesText = (host.profiles || []).map((item: any) => `${item.code} ${item.name}`).join(" ");
+      return `${host.hostname} ${profilesText}`.toLowerCase().includes(needle);
     });
-  }, []);
+  }, [hosts, hostQuery]);
+
+  const selectedHost = hosts.find((item) => item.id === hostId) || null;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
-    if (!hostname.trim() || !files.length || !selected.length) {
-      setError("Заполните hostname, профиль и хотя бы один CSV.");
+    const name = mode === "existing" ? selectedHost?.hostname || hostname : hostname;
+    if (!name?.trim() || !files.length || !selected.length) {
+      setError(mode === "existing" ? "Выберите хост, профиль и хотя бы один CSV." : "Заполните hostname, профиль и хотя бы один CSV.");
       return;
     }
     const body = new FormData();
-    body.append("hostname", hostname.trim());
+    body.append("hostname", name.trim());
     body.append("profile_codes", selected.join(","));
     for (const file of files) {
       body.append("files", file);
@@ -72,15 +114,89 @@ export default function UploadPage() {
       <div>
         <h1 className="text-2xl font-semibold">Загрузка CSV</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Можно загрузить несколько выгрузок по одному хосту (например, по неделям). Event ID объединяются в один
-          анализ. Канал события не угадывается, если его нет в файле.
+          Можно выбрать уже существующий хост и дописать туда новые выгрузки (по неделям). Event ID объединяются в один
+          анализ. Повторная загрузка создаёт новую версию того же хоста.
         </p>
       </div>
       <form className="panel space-y-4 p-5" onSubmit={onSubmit}>
-        <label className="block text-sm">
-          Hostname *
-          <input className="input mt-1" required value={hostname} onChange={(e) => setHostname(e.target.value)} />
-        </label>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={`rounded-md px-3 py-2 text-sm ${mode === "existing" ? "bg-accent text-white" : "bg-paper-100 dark:bg-ink-800"}`}
+            onClick={() => setMode("existing")}
+            disabled={!hosts.length}
+          >
+            Существующий хост
+          </button>
+          <button
+            type="button"
+            className={`rounded-md px-3 py-2 text-sm ${mode === "new" ? "bg-accent text-white" : "bg-paper-100 dark:bg-ink-800"}`}
+            onClick={() => {
+              setMode("new");
+              setHostId("");
+            }}
+          >
+            Новый хост
+          </button>
+        </div>
+
+        {mode === "existing" ? (
+          <div className="space-y-3">
+            <label className="block text-sm">
+              Поиск хоста
+              <input
+                className="input mt-1"
+                placeholder="Имя или профиль…"
+                value={hostQuery}
+                onChange={(e) => setHostQuery(e.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              Хост *
+              <select
+                className="input mt-1"
+                required
+                value={hostId}
+                onChange={(e) => {
+                  const found = hosts.find((item) => item.id === e.target.value);
+                  if (found) applyHost(found);
+                  else setHostId("");
+                }}
+              >
+                <option value="">Выберите хост…</option>
+                {filteredHosts.map((host) => (
+                  <option key={host.id} value={host.id}>
+                    {host.hostname}
+                    {host.profiles?.length ? ` · ${host.profiles.map((item: any) => item.name).join(", ")}` : ""}
+                    {host.last_score != null ? ` · ${scoreLabel(host.last_score)}` : ""}
+                    {host.version_count ? ` · v${host.version_count}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedHost && (
+              <div className="rounded-md border border-paper-200 p-3 text-sm dark:border-ink-700">
+                <div className="font-medium">{selectedHost.hostname}</div>
+                <div className="text-slate-600 dark:text-slate-400">
+                  Профили: {(selectedHost.profiles || []).map((item: any) => item.name).join(", ") || "—"}
+                </div>
+                <div className="text-slate-600 dark:text-slate-400">
+                  Версий анализов: {selectedHost.version_count || 0}
+                  {selectedHost.last_analyzed_at
+                    ? ` · последняя ${new Date(selectedHost.last_analyzed_at).toLocaleString()}`
+                    : ""}
+                </div>
+              </div>
+            )}
+            {!hosts.length && <div className="text-sm text-slate-500">Пока нет хостов — создайте нового.</div>}
+          </div>
+        ) : (
+          <label className="block text-sm">
+            Hostname *
+            <input className="input mt-1" required value={hostname} onChange={(e) => setHostname(e.target.value)} />
+          </label>
+        )}
+
         <div>
           <div className="mb-2 text-sm">Windows Host Profile *</div>
           <div className="flex flex-wrap gap-2">
@@ -167,7 +283,15 @@ export default function UploadPage() {
         )}
         {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</div>}
         <button className="btn-primary" disabled={busy} type="submit">
-          {busy ? "Анализ…" : files.length > 1 ? `Объединить ${files.length} файлов и проанализировать` : "Загрузить и проанализировать"}
+          {busy
+            ? "Анализ…"
+            : mode === "existing"
+              ? files.length > 1
+                ? `Дописать ${files.length} файлов к хосту`
+                : "Дописать к существующему хосту"
+              : files.length > 1
+                ? `Объединить ${files.length} файлов и проанализировать`
+                : "Загрузить и проанализировать"}
         </button>
       </form>
     </div>
