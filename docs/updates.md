@@ -101,9 +101,22 @@ git fetch --tags --force origin
 git reset --hard
 git clean -fd -e data -e backups -e deploy/.env -e configs/backend.env
 git checkout v1.1.1
+chmod a+x /opt/weba/scripts/*.sh
 ```
 
 `deploy/.env`, `configs/backend.env`, `data/` и `backups/` не удаляются.
+
+### Если update не стартует: Permission denied / нет +x у скриптов
+
+После `git checkout` скрипты иногда оказываются `644`. Unit’ы с v1.1.7 вызывают их через `/bin/bash`, а apply/manual сами делают `chmod a+x scripts/*.sh`.
+
+Сейчас на хосте:
+
+```bash
+sudo chmod a+x /opt/weba/scripts/*.sh
+# или сразу:
+sudo bash /opt/weba/scripts/manual-update.sh v1.1.7
+```
 
 ---
 

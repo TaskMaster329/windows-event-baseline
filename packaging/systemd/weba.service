@@ -12,9 +12,10 @@ WorkingDirectory=/opt/weba/deploy
 EnvironmentFile=-/opt/weba/deploy/.env
 TimeoutStartSec=300
 TimeoutStopSec=120
-ExecStart=/opt/weba/scripts/systemd-exec.sh start
-ExecStop=/opt/weba/scripts/systemd-exec.sh stop
-ExecReload=/opt/weba/scripts/systemd-exec.sh reload
+# Always invoke via bash: git checkout may restore scripts without +x (mode 644).
+ExecStart=/bin/bash /opt/weba/scripts/systemd-exec.sh start
+ExecStop=/bin/bash /opt/weba/scripts/systemd-exec.sh stop
+ExecReload=/bin/bash /opt/weba/scripts/systemd-exec.sh reload
 
 [Install]
 WantedBy=multi-user.target
