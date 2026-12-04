@@ -170,18 +170,16 @@ def serialize_user(user: User) -> dict:
     }
 
 
-def create_organization(db: Session, name: str, slug: str, owner: User) -> Organization:
-    slug = slug.strip().lower().replace(" ", "-")
-    if not slug or not name.strip():
-        raise ValueError("Название и slug организации обязательны.")
-    exists = db.scalar(select(Organization).where(Organization.slug == slug))
-    if exists:
-        raise ValueError(f"Организация со slug «{slug}» уже существует.")
-    org = Organization(id=new_id(), name=name.strip(), slug=slug)
-    db.add(org)
-    db.flush()
-    db.add(OrgMembership(organization_id=org.id, user_id=owner.id, role="owner"))
-    return org
+def create_organization(
+    db: Session,
+    name: str,
+    slug: str,
+    owner: User,
+    description: str = "",
+) -> Organization:
+    from app.services.organizations import create_organization as _create_org
+
+    return _create_org(db, name=name, slug=slug, owner=owner, description=description)
 
 
 def add_org_member(db: Session, organization_id: str, email: str, role: str, password: str | None = None) -> User:

@@ -16,6 +16,8 @@ const FULL_PERMISSIONS = [
   "baselines.write",
   "catalog.read",
   "catalog.write",
+  "org.read",
+  "org.write",
   "org.members.read",
   "org.members.write",
   "org.create",
