@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, scoreLabel, severityClass, statusClass } from "../api";
 
+
 export default function HostDetailPage() {
   const { id } = useParams();
   const [host, setHost] = useState<any>(null);
@@ -49,11 +50,16 @@ export default function HostDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">{host.hostname}</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Score {scoreLabel(host.last_score)} · Critical {host.last_critical_missing} · High {host.last_high_missing}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{host.hostname}</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Score {scoreLabel(host.last_score)} · Critical {host.last_critical_missing} · High {host.last_high_missing}
+          </p>
+        </div>
+        <Link className="btn-primary" to={`/upload?host=${host.id}`}>
+          Загрузить CSV к этому хосту
+        </Link>
       </div>
       <form className="panel grid gap-3 p-4 md:grid-cols-2" onSubmit={save}>
         <label className="text-sm">
