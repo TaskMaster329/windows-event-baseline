@@ -37,7 +37,7 @@ services:
       AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-change-me-weba-jwt-secret}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@weba.local}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-ChangeMeNow!}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - ../data:/data
       - ../backups:/backups

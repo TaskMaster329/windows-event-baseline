@@ -240,7 +240,14 @@ export default function SettingsPage() {
             </label>
             <label className="block text-sm">
               Пароль (для нового пользователя)
-              <input className="input mt-1" type="password" value={memberPassword} onChange={(e) => setMemberPassword(e.target.value)} />
+              <input
+                className="input mt-1"
+                type="password"
+                name="weba-new-member-secret"
+                autoComplete="new-password"
+                value={memberPassword}
+                onChange={(e) => setMemberPassword(e.target.value)}
+              />
             </label>
             <label className="block text-sm">
               Роль
