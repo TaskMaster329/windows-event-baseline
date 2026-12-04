@@ -1,8 +1,8 @@
-"""Request dependencies: DB session, auth, organization scope."""
+"""Request dependencies: DB session, auth, organization scope, RBAC."""
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import Organization, OrgMembership, User
 from app.services.auth import decode_access_token, ensure_default_organization, serialize_user
+from app.services.rbac import has_permission, permissions_for
 
 
 @dataclass
@@ -26,6 +27,21 @@ class AuthContext:
     def organization_id(self) -> str:
         return self.organization.id
 
+    @property
+    def is_superadmin(self) -> bool:
+        return bool(self.user and self.user.is_superadmin)
+
+    @property
+    def permissions(self) -> list[str]:
+        if self.auth_mode == "none":
+            return permissions_for("owner", is_superadmin=True)
+        return permissions_for(self.role, is_superadmin=self.is_superadmin)
+
+    def can(self, permission: str) -> bool:
+        if self.auth_mode == "none":
+            return True
+        return has_permission(self.role, permission, is_superadmin=self.is_superadmin)
+
     def as_dict(self) -> dict:
         return {
             "auth_mode": self.auth_mode,
@@ -35,6 +51,7 @@ class AuthContext:
                 "slug": self.organization.slug,
             },
             "role": self.role,
+            "permissions": self.permissions,
             "user": serialize_user(self.user) if self.user else None,
         }
 
@@ -134,10 +151,15 @@ def get_auth_context(
 
 
 def require_org_admin(ctx: AuthContext = Depends(get_auth_context)) -> AuthContext:
-    if ctx.user and ctx.user.is_superadmin:
-        return ctx
-    if ctx.role in {"owner", "admin"}:
-        return ctx
-    if ctx.auth_mode == "none":
+    if ctx.can("org.members.write") or ctx.can("org.create"):
         return ctx
     raise HTTPException(status_code=403, detail="Недостаточно прав")
+
+
+def require_permission(permission: str) -> Callable[..., AuthContext]:
+    def _dep(ctx: AuthContext = Depends(get_auth_context)) -> AuthContext:
+        if not ctx.can(permission):
+            raise HTTPException(status_code=403, detail=f"Нет разрешения: {permission}")
+        return ctx
+
+    return _dep

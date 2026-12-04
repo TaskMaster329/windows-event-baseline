@@ -4,7 +4,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 
 export default function LoginPage() {
-  const { authMode, token, setSession, ready } = useAuth();
+  const { authMode, token, setSession, refreshMe, ready } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -26,6 +26,7 @@ export default function LoginPage() {
       });
       setPassword("");
       setSession(result.access_token, result.user, result.organizations?.[0]?.id);
+      await refreshMe();
     } catch (err: any) {
       setPassword("");
       setError(err.message || "Ошибка входа");
@@ -35,7 +36,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top,#e8ece8,#f5f3ef_55%)] p-4 dark:bg-[radial-gradient(circle_at_top,#1a2330,#0f1419_60%)]">
+    <div className="flex min-h-screen items-center justify-center bg-paper-100 p-4 dark:bg-ink-950">
       <form
         className="panel w-full max-w-md space-y-4 p-6"
         onSubmit={onSubmit}

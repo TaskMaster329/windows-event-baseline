@@ -30,9 +30,10 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 | Data / uploads | `/opt/weba/data` |
 | Backups | `/opt/weba/backups` |
 | Service | `systemctl start\|stop\|restart\|reload\|status weba` |
-| Updates | UI → Настройки → «Проверить обновления» / «Обновить» / «Hard update» |
-| Manual update | `sudo /opt/weba/scripts/manual-update.sh` (или `… v1.1.6`) |
+| Updates | UI → Администрирование → Обновления (или Hard update) |
+| Manual update | `sudo /opt/weba/scripts/manual-update.sh` |
 | Hard update | `sudo /opt/weba/scripts/hard-update.sh` — если обычный апдейт застрял |
+| Admin / RBAC | Пользователи, роли, аудит — в разделе «Администрирование» (права на API) |
 
 ## Обновление
 
