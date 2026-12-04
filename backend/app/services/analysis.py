@@ -21,9 +21,11 @@ from app.models import (
 from app.services.audit import write_audit
 from app.services.diffing import compare_snapshots
 from app.services.engine import CatalogEntry, Detected, Requirement, analyze
-from app.services.parser import parse_csv
+from app.services.parser import merge_parse_results, parse_csv
 from app.services.recommendations import recommend
 from app.services.storage import save_upload
+
+MAX_FILES_PER_UPLOAD = 52
 
 
 def normalize_hostname(hostname: str) -> str:
@@ -156,20 +158,66 @@ def run_analysis(
     *,
     hostname: str,
     profile_codes: list[str],
-    csv_bytes: bytes,
-    original_filename: str,
+    files: list[tuple[str, bytes]] | None = None,
+    csv_bytes: bytes | None = None,
+    original_filename: str | None = None,
     os_version: str | None = None,
     description: str | None = None,
 ) -> AnalysisRun:
-    if not original_filename.lower().endswith(".csv"):
-        raise ValueError("Поддерживается только CSV.")
-    parsed = parse_csv(csv_bytes)
+    """Run one analysis for a host.
+
+    ``files`` is a list of (filename, content) CSV exports for the same host —
+    typically weekly slices that together cover a longer window. Event IDs are
+    unioned before baseline matching; one immutable analysis version is created.
+    """
+    upload_files = list(files or [])
+    if not upload_files and csv_bytes is not None:
+        upload_files = [(original_filename or "upload.csv", csv_bytes)]
+    if not upload_files:
+        raise ValueError("Нужен хотя бы один CSV-файл.")
+    if len(upload_files) > MAX_FILES_PER_UPLOAD:
+        raise ValueError(f"Слишком много файлов: максимум {MAX_FILES_PER_UPLOAD} за одну загрузку.")
+
+    parsed_parts = []
+    for name, raw in upload_files:
+        filename = (name or "upload.csv").strip() or "upload.csv"
+        if not filename.lower().endswith(".csv"):
+            raise ValueError(f"Поддерживается только CSV: {filename}")
+        if not raw:
+            raise ValueError(f"Файл пуст: {filename}")
+        parsed_parts.append((filename, parse_csv(raw)))
+
+    parsed = merge_parse_results(parsed_parts)
     host = get_or_create_host(db, hostname, profile_codes, os_version=os_version, description=description)
     next_version = (
         db.scalar(select(func.coalesce(func.max(AnalysisRun.version_number), 0)).where(AnalysisRun.host_id == host.id))
         or 0
     ) + 1
-    csv_path, digest = save_upload(host.id, next_version, original_filename, csv_bytes)
+
+    source_files: list[dict] = []
+    for index, (name, raw) in enumerate(upload_files, start=1):
+        path, digest = save_upload(host.id, next_version, name, raw, part_index=index if len(upload_files) > 1 else None)
+        part = parsed_parts[index - 1][1]
+        source_files.append(
+            {
+                "index": index,
+                "filename": name,
+                "path": path,
+                "sha256": digest,
+                "bytes": len(raw),
+                "row_count": part.row_count,
+                "unique_event_count": len(part.unique_event_ids),
+                "encoding": part.encoding,
+                "delimiter": part.delimiter,
+            }
+        )
+
+    primary = source_files[0]
+    display_name = (
+        primary["filename"]
+        if len(source_files) == 1
+        else f"{len(source_files)} файлов ({primary['filename']} … {source_files[-1]['filename']})"
+    )
 
     requirements, baseline_versions = _load_requirements(db, profile_codes)
     catalog = _load_catalog(db)
@@ -190,9 +238,11 @@ def run_analysis(
         version_number=next_version,
         os_version=os_version or host.os_version,
         description=description,
-        csv_path=csv_path,
-        csv_sha256=digest,
-        original_filename=original_filename,
+        csv_path=primary["path"],
+        csv_sha256=primary["sha256"],
+        original_filename=display_name,
+        source_files=source_files,
+        file_count=len(source_files),
         row_count=parsed.row_count,
         unique_event_count=len(parsed.unique_event_ids),
         delimiter=parsed.delimiter,
@@ -217,7 +267,11 @@ def run_analysis(
         import_errors=[
             {"line": err.line, "message": err.message, "raw": err.raw} for err in parsed.errors
         ]
-        + ([{"line": 0, "message": f"Всего проблемных строк: {parsed.error_count}", "raw": ""}] if parsed.error_count > len(parsed.errors) else []),
+        + (
+            [{"line": 0, "message": f"Всего проблемных строк: {parsed.error_count}", "raw": ""}]
+            if parsed.error_count > len(parsed.errors)
+            else []
+        ),
         status="completed",
     )
     db.add(run)
@@ -325,7 +379,12 @@ def run_analysis(
         "analysis.created",
         entity_type="analysis_run",
         entity_id=run.id,
-        details={"hostname": host.hostname, "version": next_version, "score": run.compliance_score},
+        details={
+            "hostname": host.hostname,
+            "version": next_version,
+            "score": run.compliance_score,
+            "file_count": len(source_files),
+        },
     )
     db.commit()
     db.refresh(run)
@@ -344,6 +403,8 @@ def serialize_run(run: AnalysisRun) -> dict:
         "os_version": run.os_version,
         "description": run.description,
         "original_filename": run.original_filename,
+        "source_files": getattr(run, "source_files", None) or [],
+        "file_count": getattr(run, "file_count", None) or 1,
         "row_count": run.row_count,
         "unique_event_count": run.unique_event_count,
         "compliance_score": run.compliance_score,

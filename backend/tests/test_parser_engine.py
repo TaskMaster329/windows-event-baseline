@@ -2,7 +2,7 @@ from pathlib import Path
 
 from app.services.diffing import compare_snapshots
 from app.services.engine import CatalogEntry, Detected, Requirement, analyze, compliance_score
-from app.services.parser import parse_csv
+from app.services.parser import merge_parse_results, parse_csv
 from app.services.update_plan import ApplyRequest, UpdateBackend, apply_update, is_newer, parse_sha256sums, verify_checksum
 
 
@@ -147,3 +147,11 @@ def test_fixture_csvs_parse():
     for name in ("dc.csv", "member.csv", "workstation.csv"):
         result = parse_csv((FIXTURES / name).read_bytes())
         assert result.unique_event_ids
+
+
+def test_merge_weekly_exports_unions_event_ids():
+    week1 = parse_csv(b"EventID\n4624\n4625\n")
+    week2 = parse_csv(b"EventID\n4625\n1102\n")
+    merged = merge_parse_results([("week1.csv", week1), ("week2.csv", week2)])
+    assert merged.unique_event_ids == [1102, 4624, 4625]
+    assert merged.row_count == 4

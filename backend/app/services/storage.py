@@ -44,11 +44,22 @@ def ensure_under(root: Path, candidate: Path) -> Path:
     return resolved
 
 
-def save_upload(host_id: str, version: int, original_name: str, data: bytes) -> tuple[str, str]:
+def save_upload(
+    host_id: str,
+    version: int,
+    original_name: str,
+    data: bytes,
+    *,
+    part_index: int | None = None,
+) -> tuple[str, str]:
     digest = hashlib.sha256(data).hexdigest()
     folder = uploads_dir() / host_id
     folder.mkdir(parents=True, exist_ok=True)
-    filename = f"v{version}_{sanitize_filename(original_name)}"
+    safe = sanitize_filename(original_name)
+    if part_index is None:
+        filename = f"v{version}_{safe}"
+    else:
+        filename = f"v{version}_p{part_index:02d}_{safe}"
     path = ensure_under(uploads_dir(), folder / filename)
     path.write_bytes(data)
     return str(path), digest

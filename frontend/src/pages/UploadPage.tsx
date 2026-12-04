@@ -2,6 +2,19 @@ import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 
+function mergeFileLists(current: File[], incoming: FileList | File[]) {
+  const next = [...current];
+  const seen = new Set(current.map((file) => `${file.name}:${file.size}:${file.lastModified}`));
+  for (const file of Array.from(incoming)) {
+    if (!file.name.toLowerCase().endsWith(".csv")) continue;
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(file);
+  }
+  return next;
+}
+
 export default function UploadPage() {
   const navigate = useNavigate();
   const [profiles, setProfiles] = useState<any[]>([]);
@@ -9,7 +22,7 @@ export default function UploadPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [osVersion, setOsVersion] = useState("");
   const [description, setDescription] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,14 +38,16 @@ export default function UploadPage() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
-    if (!hostname.trim() || !file || !selected.length) {
-      setError("Заполните hostname, профиль и CSV.");
+    if (!hostname.trim() || !files.length || !selected.length) {
+      setError("Заполните hostname, профиль и хотя бы один CSV.");
       return;
     }
     const body = new FormData();
     body.append("hostname", hostname.trim());
     body.append("profile_codes", selected.join(","));
-    body.append("file", file);
+    for (const file of files) {
+      body.append("files", file);
+    }
     if (osVersion) body.append("os_version", osVersion);
     if (description) body.append("description", description);
     setBusy(true);
@@ -46,12 +61,19 @@ export default function UploadPage() {
     }
   }
 
+  function removeFile(index: number) {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div>
         <h1 className="text-2xl font-semibold">Загрузка CSV</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          После загрузки запускается Baseline Analysis. Канал события не угадывается, если его нет в файле.
+          Можно загрузить несколько выгрузок по одному хосту (например, по неделям). Event ID объединяются в один
+          анализ. Канал события не угадывается, если его нет в файле.
         </p>
       </div>
       <form className="panel space-y-4 p-5" onSubmit={onSubmit}>
@@ -97,22 +119,55 @@ export default function UploadPage() {
           onDrop={(e) => {
             e.preventDefault();
             setDrag(false);
-            const next = e.dataTransfer.files?.[0];
-            if (next) setFile(next);
+            if (e.dataTransfer.files?.length) {
+              setFiles((prev) => mergeFileLists(prev, e.dataTransfer.files));
+            }
           }}
         >
-          <div className="mb-2 text-sm font-medium">CSV File *</div>
-          <p className="mb-3 text-sm text-slate-500">Перетащите файл сюда или выберите вручную</p>
+          <div className="mb-2 text-sm font-medium">CSV Files *</div>
+          <p className="mb-3 text-sm text-slate-500">
+            Несколько файлов за разные периоды → один хост, один анализ (объединение Event ID)
+          </p>
           <input
             type="file"
             accept=".csv,text/csv"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
+            multiple
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                setFiles((prev) => mergeFileLists(prev, e.target.files!));
+              }
+              e.target.value = "";
+            }}
           />
-          {file && <div className="mt-3 font-mono text-sm">{file.name}</div>}
         </div>
+        {!!files.length && (
+          <div className="rounded-md border border-paper-200 p-3 text-sm dark:border-ink-700">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                Файлов: {files.length} · {(totalBytes / 1024).toFixed(1)} КБ
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => setFiles([])}>
+                Очистить список
+              </button>
+            </div>
+            <ul className="space-y-2">
+              {files.map((file, index) => (
+                <li key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-3">
+                  <span className="font-mono">
+                    {index + 1}. {file.name}{" "}
+                    <span className="text-slate-500">({(file.size / 1024).toFixed(1)} КБ)</span>
+                  </span>
+                  <button type="button" className="btn-ghost" onClick={() => removeFile(index)}>
+                    Убрать
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{error}</div>}
         <button className="btn-primary" disabled={busy} type="submit">
-          {busy ? "Анализ…" : "Загрузить и проанализировать"}
+          {busy ? "Анализ…" : files.length > 1 ? `Объединить ${files.length} файлов и проанализировать` : "Загрузить и проанализировать"}
         </button>
       </form>
     </div>

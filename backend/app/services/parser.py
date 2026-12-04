@@ -154,3 +154,68 @@ def parse_csv(data: bytes) -> ParseResult:
         error_count=error_count,
         unique_event_ids=sorted({item.event_id for item in detected}),
     )
+
+
+def merge_parse_results(parts: list[tuple[str, ParseResult]]) -> ParseResult:
+    """Union Event IDs from several period exports for one host.
+
+    Each CSV may cover a different time window (e.g. one week). The merged
+    set is what the host actually emitted across all uploaded windows.
+    """
+    if not parts:
+        raise ValueError("Нет CSV для объединения.")
+    if len(parts) == 1:
+        return parts[0][1]
+
+    grouped: dict[tuple[int, str | None, str | None], DetectedEvent] = {}
+    errors: list[RowError] = []
+    error_count = 0
+    row_count = 0
+    encodings: list[str] = []
+    delimiters: list[str] = []
+    headers: list[str] = []
+
+    for filename, parsed in parts:
+        encodings.append(parsed.encoding)
+        delimiters.append(parsed.delimiter)
+        if not headers:
+            headers = list(parsed.headers)
+        row_count += parsed.row_count
+        error_count += parsed.error_count
+        for err in parsed.errors:
+            if len(errors) < 200:
+                errors.append(
+                    RowError(
+                        line=err.line,
+                        message=f"[{filename}] {err.message}",
+                        raw=err.raw,
+                    )
+                )
+        for item in parsed.detected:
+            key = (item.event_id, item.channel, item.provider)
+            current = grouped.get(key)
+            if current is None:
+                current = DetectedEvent(
+                    event_id=item.event_id,
+                    channel=item.channel,
+                    provider=item.provider,
+                    rows=list(item.rows),
+                )
+                grouped[key] = current
+            else:
+                current.rows.extend(item.rows)
+
+    detected = sorted(grouped.values(), key=lambda item: (item.event_id, item.channel or "", item.provider or ""))
+    # Prefer the most common encoding/delimiter among parts for metadata only.
+    encoding = max(set(encodings), key=encodings.count)
+    delimiter = max(set(delimiters), key=delimiters.count)
+    return ParseResult(
+        encoding=encoding,
+        delimiter=delimiter,
+        headers=headers,
+        row_count=row_count,
+        detected=detected,
+        errors=errors,
+        error_count=error_count,
+        unique_event_ids=sorted({item.event_id for item in detected}),
+    )
