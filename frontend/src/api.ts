@@ -1,5 +1,17 @@
+const TOKEN_KEY = "weba-token";
+const ORG_KEY = "weba-org-id";
+
+function authHeaders(init?: RequestInit): Headers {
+  const headers = new Headers(init?.headers || {});
+  const token = localStorage.getItem(TOKEN_KEY);
+  const orgId = localStorage.getItem(ORG_KEY);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (orgId) headers.set("X-Org-Id", orgId);
+  return headers;
+}
+
 export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const response = await fetch(`/api${path}`, { ...init, headers: authHeaders(init) });
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -7,6 +19,12 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
       detail = body.detail || JSON.stringify(body);
     } catch {
       /* ignore */
+    }
+    if (response.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/health")) {
+      localStorage.removeItem(TOKEN_KEY);
+      if (!window.location.pathname.startsWith("/login")) {
+        window.location.href = "/login";
+      }
     }
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
@@ -17,7 +35,31 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
 }
 
 export function downloadUrl(path: string) {
-  window.open(`/api${path}`, "_blank");
+  const token = localStorage.getItem(TOKEN_KEY);
+  const orgId = localStorage.getItem(ORG_KEY);
+  const url = new URL(`/api${path}`, window.location.origin);
+  // Exports open in a new tab — pass org via query for convenience when headers are unavailable.
+  if (orgId) url.searchParams.set("org", orgId);
+  const href = url.pathname + url.search;
+  if (token) {
+    // Prefer fetch+blob so Authorization is sent.
+    fetch(`/api${path}`, { headers: authHeaders() })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Download failed");
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objectUrl;
+        const disposition = response.headers.get("content-disposition") || "";
+        const match = /filename="?([^"]+)"?/i.exec(disposition);
+        a.download = match?.[1] || "export";
+        a.click();
+        URL.revokeObjectURL(objectUrl);
+      })
+      .catch(() => window.open(href, "_blank"));
+    return;
+  }
+  window.open(href, "_blank");
 }
 
 export const severityClass: Record<string, string> = {

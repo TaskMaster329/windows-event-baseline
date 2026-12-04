@@ -7,9 +7,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.deps import AuthContext, get_auth_context, require_org_admin
 from app.config import get_settings
 from app.database import get_db
 from app.domain import CATALOG_NOTICE, SEVERITIES
@@ -23,6 +25,8 @@ from app.models import (
     Host,
     HostProfileAssignment,
     MitreTechnique,
+    Organization,
+    OrgMembership,
     UpdateHistory,
 )
 from app.schemas import (
@@ -35,6 +39,13 @@ from app.schemas import (
 )
 from app.services.analysis import run_analysis, serialize_host, serialize_run
 from app.services.audit import write_audit
+from app.services.auth import (
+    add_org_member,
+    authenticate_user,
+    create_access_token,
+    create_organization,
+    serialize_user,
+)
 from app.services.baselines import (
     add_requirement,
     compare_baseline_versions,
@@ -49,34 +60,172 @@ from app.services.baselines import (
 from app.services.diffing import compare_snapshots
 from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
+from app.services.matrix import build_org_matrix
 from app.services.storage import storage_stats
 from app.services.update_plan import validate_tag
 
 router = APIRouter()
 
 
+class LoginBody(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class OrgCreateBody(BaseModel):
+    name: str = Field(min_length=2, max_length=255)
+    slug: str = Field(min_length=2, max_length=64)
+
+
+class MemberCreateBody(BaseModel):
+    email: EmailStr
+    role: str = "analyst"
+    password: str | None = None
+
+
 def _err(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
+
+
+def _host_query(organization_id: str):
+    return select(Host).where(Host.organization_id == organization_id)
+
+
+def _get_org_host(db: Session, organization_id: str, host_id: str, *options) -> Host:
+    stmt = _host_query(organization_id).where(Host.id == host_id)
+    if options:
+        stmt = stmt.options(*options)
+    host = db.scalar(stmt)
+    if host is None:
+        raise HTTPException(404, "Хост не найден")
+    return host
 
 
 @router.get("/health")
 def health(db: Session = Depends(get_db)) -> dict:
     db.execute(select(1))
-    return {"status": "ok", "version": get_settings().app_version}
+    settings = get_settings()
+    return {"status": "ok", "version": settings.app_version, "auth_mode": settings.auth_mode}
+
+
+@router.post("/auth/login")
+def auth_login(body: LoginBody, db: Session = Depends(get_db)) -> dict:
+    settings = get_settings()
+    if (settings.auth_mode or "local").strip().lower() == "none":
+        raise HTTPException(400, "AUTH_MODE=none — вход не требуется")
+    user = authenticate_user(db, body.email, body.password)
+    if user is None:
+        raise HTTPException(401, "Неверный email или пароль")
+    token = create_access_token(user.id, settings)
+    payload = serialize_user(user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": payload,
+        "organizations": payload["organizations"],
+    }
+
+
+@router.get("/auth/me")
+def auth_me(ctx: AuthContext = Depends(get_auth_context)) -> dict:
+    return ctx.as_dict()
+
+
+@router.get("/orgs")
+def list_orgs(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[dict]:
+    if ctx.user and ctx.user.is_superadmin:
+        orgs = db.scalars(select(Organization).order_by(Organization.name)).all()
+        return [{"id": item.id, "name": item.name, "slug": item.slug, "role": "owner"} for item in orgs]
+    if ctx.user:
+        return serialize_user(ctx.user)["organizations"]
+    return [{"id": ctx.organization.id, "name": ctx.organization.name, "slug": ctx.organization.slug, "role": ctx.role}]
+
+
+@router.post("/orgs")
+def create_org(
+    body: OrgCreateBody,
+    ctx: AuthContext = Depends(require_org_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.user is None:
+        raise HTTPException(401, "Требуется вход")
+    try:
+        org = create_organization(db, body.name, body.slug, ctx.user)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.created", entity_type="organization", entity_id=org.id, details={"slug": org.slug})
+    db.commit()
+    return {"id": org.id, "name": org.name, "slug": org.slug, "role": "owner"}
+
+
+@router.post("/orgs/{org_id}/members")
+def create_member(
+    org_id: str,
+    body: MemberCreateBody,
+    ctx: AuthContext = Depends(require_org_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not (ctx.user and ctx.user.is_superadmin):
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        user = add_org_member(db, org_id, body.email, body.role, body.password)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.member_added", entity_type="organization", entity_id=org_id, details={"email": body.email})
+    db.commit()
+    return {"id": user.id, "email": user.email, "role": body.role}
+
+
+@router.get("/orgs/{org_id}/members")
+def list_members(
+    org_id: str,
+    ctx: AuthContext = Depends(require_org_admin),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    if ctx.organization_id != org_id and not (ctx.user and ctx.user.is_superadmin):
+        raise HTTPException(403, "Нет доступа к организации")
+    rows = db.scalars(
+        select(OrgMembership)
+        .where(OrgMembership.organization_id == org_id)
+        .options(selectinload(OrgMembership.user))
+    ).all()
+    return [
+        {
+            "user_id": item.user_id,
+            "email": item.user.email,
+            "full_name": item.user.full_name,
+            "role": item.role,
+            "is_superadmin": item.user.is_superadmin,
+        }
+        for item in rows
+    ]
 
 
 @router.get("/dashboard")
-def dashboard(db: Session = Depends(get_db)) -> dict:
-    hosts = db.scalars(select(Host).options(selectinload(Host.assignments).selectinload(HostProfileAssignment.profile), selectinload(Host.runs))).all()
+def dashboard(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict:
+    hosts = db.scalars(
+        _host_query(ctx.organization_id).options(
+            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+            selectinload(Host.runs),
+        )
+    ).all()
     host_payloads = [serialize_host(host) for host in hosts]
     analyzed = [item for item in host_payloads if item["last_score"] is not None]
     avg = None
     if analyzed:
         avg = round(sum(item["last_score"] for item in analyzed) / len(analyzed), 2)
-    recent = db.scalars(
-        select(AnalysisRun).options(selectinload(AnalysisRun.host)).order_by(AnalysisRun.analyzed_at.desc()).limit(10)
-    ).all()
+    host_ids = [host.id for host in hosts]
+    recent = []
+    if host_ids:
+        recent = db.scalars(
+            select(AnalysisRun)
+            .where(AnalysisRun.host_id.in_(host_ids))
+            .options(selectinload(AnalysisRun.host))
+            .order_by(AnalysisRun.analyzed_at.desc())
+            .limit(10)
+        ).all()
     return {
+        "organization": {"id": ctx.organization.id, "name": ctx.organization.name, "slug": ctx.organization.slug},
         "host_count": len(hosts),
         "analyzed_host_count": len(analyzed),
         "average_compliance": avg,
@@ -98,10 +247,25 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
     }
 
 
+@router.get("/matrix")
+def org_matrix(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict:
+    payload = build_org_matrix(db, ctx.organization_id)
+    payload["organization"] = {
+        "id": ctx.organization.id,
+        "name": ctx.organization.name,
+        "slug": ctx.organization.slug,
+    }
+    return payload
+
+
 @router.get("/hosts")
-def list_hosts(q: str | None = None, db: Session = Depends(get_db)) -> list[dict]:
+def list_hosts(
+    q: str | None = None,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[dict]:
     hosts = db.scalars(
-        select(Host).options(
+        _host_query(ctx.organization_id).options(
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
             selectinload(Host.runs),
         )
@@ -119,17 +283,18 @@ def list_hosts(q: str | None = None, db: Session = Depends(get_db)) -> list[dict
 
 
 @router.get("/hosts/{host_id}")
-def get_host(host_id: str, db: Session = Depends(get_db)) -> dict:
-    host = db.scalar(
-        select(Host)
-        .where(Host.id == host_id)
-        .options(
-            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
-            selectinload(Host.runs).selectinload(AnalysisRun.events),
-        )
+def get_host(
+    host_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = _get_org_host(
+        db,
+        ctx.organization_id,
+        host_id,
+        selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+        selectinload(Host.runs).selectinload(AnalysisRun.events),
     )
-    if host is None:
-        raise HTTPException(404, "Хост не найден")
     payload = serialize_host(host)
     payload["runs"] = [serialize_run(run) for run in sorted(host.runs, key=lambda item: item.version_number, reverse=True)]
     latest = sorted(host.runs, key=lambda item: item.version_number, reverse=True)
@@ -151,14 +316,19 @@ def get_host(host_id: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.patch("/hosts/{host_id}")
-def patch_host(host_id: str, body: HostUpdate, db: Session = Depends(get_db)) -> dict:
-    host = db.scalar(
-        select(Host)
-        .where(Host.id == host_id)
-        .options(selectinload(Host.assignments).selectinload(HostProfileAssignment.profile), selectinload(Host.runs))
+def patch_host(
+    host_id: str,
+    body: HostUpdate,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = _get_org_host(
+        db,
+        ctx.organization_id,
+        host_id,
+        selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+        selectinload(Host.runs),
     )
-    if host is None:
-        raise HTTPException(404, "Хост не найден")
     if body.os_version is not None:
         host.os_version = body.os_version
     if body.description is not None:
@@ -173,7 +343,7 @@ def patch_host(host_id: str, body: HostUpdate, db: Session = Depends(get_db)) ->
             db.add(HostProfileAssignment(host_id=host.id, profile_id=profile.id, is_primary=index == 0))
     write_audit(db, "host.updated", entity_type="host", entity_id=host.id)
     db.commit()
-    return get_host(host_id, db)
+    return get_host(host_id, ctx, db)
 
 
 @router.post("/upload")
@@ -184,6 +354,7 @@ async def upload_csv(
     file: UploadFile | None = File(None),
     os_version: str | None = Form(None),
     description: str | None = Form(None),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict:
     """Upload one or more CSV period exports for a single host.
@@ -233,6 +404,7 @@ async def upload_csv(
             files=prepared,
             os_version=os_version,
             description=description,
+            organization_id=ctx.organization_id,
         )
     except ValueError as exc:
         raise _err(exc) from exc
@@ -240,27 +412,52 @@ async def upload_csv(
 
 
 @router.get("/analyses")
-def list_analyses(host_id: str | None = None, db: Session = Depends(get_db)) -> list[dict]:
-    stmt = select(AnalysisRun).options(selectinload(AnalysisRun.host)).order_by(AnalysisRun.analyzed_at.desc())
+def list_analyses(
+    host_id: str | None = None,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    stmt = (
+        select(AnalysisRun)
+        .join(Host, Host.id == AnalysisRun.host_id)
+        .where(Host.organization_id == ctx.organization_id)
+        .options(selectinload(AnalysisRun.host))
+        .order_by(AnalysisRun.analyzed_at.desc())
+    )
     if host_id:
         stmt = stmt.where(AnalysisRun.host_id == host_id)
     return [serialize_run(run) for run in db.scalars(stmt.limit(200)).all()]
 
 
-@router.get("/analyses/{run_id}")
-def get_analysis(run_id: str, db: Session = Depends(get_db)) -> dict:
-    run = db.scalar(
+def _get_org_run(db: Session, organization_id: str, run_id: str, *options) -> AnalysisRun:
+    stmt = (
         select(AnalysisRun)
-        .where(AnalysisRun.id == run_id)
-        .options(
-            selectinload(AnalysisRun.host),
-            selectinload(AnalysisRun.events),
-            selectinload(AnalysisRun.recommendations),
-            selectinload(AnalysisRun.snapshot),
-        )
+        .join(Host, Host.id == AnalysisRun.host_id)
+        .where(AnalysisRun.id == run_id, Host.organization_id == organization_id)
     )
+    if options:
+        stmt = stmt.options(*options)
+    run = db.scalar(stmt)
     if run is None:
         raise HTTPException(404, "Анализ не найден")
+    return run
+
+
+@router.get("/analyses/{run_id}")
+def get_analysis(
+    run_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _get_org_run(
+        db,
+        ctx.organization_id,
+        run_id,
+        selectinload(AnalysisRun.host),
+        selectinload(AnalysisRun.events),
+        selectinload(AnalysisRun.recommendations),
+        selectinload(AnalysisRun.snapshot),
+    )
     payload = serialize_run(run)
     payload["events"] = [
         {
@@ -307,12 +504,17 @@ def get_analysis(run_id: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/analyses/{run_id}/diff")
-def get_diff(run_id: str, base_run_id: str | None = None, db: Session = Depends(get_db)) -> dict:
-    run = db.scalar(select(AnalysisRun).where(AnalysisRun.id == run_id).options(selectinload(AnalysisRun.snapshot)))
-    if run is None or run.snapshot is None:
+def get_diff(
+    run_id: str,
+    base_run_id: str | None = None,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _get_org_run(db, ctx.organization_id, run_id, selectinload(AnalysisRun.snapshot))
+    if run.snapshot is None:
         raise HTTPException(404, "Анализ не найден")
     if base_run_id:
-        base = db.scalar(select(AnalysisRun).where(AnalysisRun.id == base_run_id).options(selectinload(AnalysisRun.snapshot)))
+        base = _get_org_run(db, ctx.organization_id, base_run_id, selectinload(AnalysisRun.snapshot))
     else:
         base = db.scalar(
             select(AnalysisRun)
@@ -338,10 +540,15 @@ def get_diff(run_id: str, base_run_id: str | None = None, db: Session = Depends(
 
 
 @router.get("/analyses/{run_id}/export/{fmt}")
-def export_analysis(run_id: str, fmt: str, db: Session = Depends(get_db)) -> Response:
+def export_analysis(
+    run_id: str,
+    fmt: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
     if fmt not in EXPORTERS:
         raise HTTPException(400, "Формат: json, csv, xlsx, html, pdf")
-    detail = get_analysis(run_id, db)
+    detail = get_analysis(run_id, ctx, db)
     payload = build_report_payload(detail, detail["events"], detail["recommendations"], detail.get("diff"))
     media, ext, exporter = EXPORTERS[fmt]
     data = exporter(payload)
@@ -657,7 +864,10 @@ def list_mitre(db: Session = Depends(get_db)) -> list[dict]:
 
 
 @router.get("/settings")
-def settings_view(db: Session = Depends(get_db)) -> dict:
+def settings_view(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
     settings = get_settings()
     ok = True
     try:
@@ -672,6 +882,13 @@ def settings_view(db: Session = Depends(get_db)) -> dict:
         "storage": storage_stats(),
         "auth_mode": settings.auth_mode,
         "catalog_notice": CATALOG_NOTICE,
+        "organization": {
+            "id": ctx.organization.id,
+            "name": ctx.organization.name,
+            "slug": ctx.organization.slug,
+        },
+        "role": ctx.role,
+        "user": serialize_user(ctx.user) if ctx.user else None,
     }
 
 

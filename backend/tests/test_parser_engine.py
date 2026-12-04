@@ -24,6 +24,17 @@ def test_event_id_normalization_and_duplicates():
     assert result.row_count == 3
 
 
+def test_siem_event_source_windows_event_event_id_column():
+    data = (
+        "event_source_windows_event_event_id,host\n"
+        "4624,dc01\n"
+        "1102,dc01\n"
+    ).encode("utf-8")
+    result = parse_csv(data)
+    assert result.unique_event_ids == [1102, 4624]
+    assert "event_source_windows_event_event_id" in result.headers
+
+
 def test_compliance_score_weights_and_zero_division():
     reqs = [
         Requirement(4624, "Security", "", "logon", "critical", True, True),

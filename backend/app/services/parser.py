@@ -35,10 +35,19 @@ class ParseResult:
     unique_event_ids: list[int]
 
 
-_EVENT_HEADERS = ("eventid", "eventidentifier")
+# Exact normalized header names. event_source_windows_event_event_id → eventsourcewindowseventeventid
+_EVENT_HEADERS = (
+    "eventid",
+    "eventidentifier",
+    "eventsourcewindowseventeventid",
+    "windowseventeventid",
+    "wineventid",
+)
 _ID_HEADER = "id"
 _CHANNEL_HEADERS = ("channel", "logname", "eventlog", "log")
 _PROVIDER_HEADERS = ("provider", "providername", "eventsource", "source")
+# Avoid treating SIEM "event_source" alone as the Event ID column.
+_EVENT_ID_SUFFIXES = ("eventid", "eventidentifier", "windowseventeventid")
 
 
 def _norm_header(value: str) -> str:
@@ -77,6 +86,22 @@ def _pick(headers: list[str], names: tuple[str, ...]) -> int | None:
     return None
 
 
+def find_event_id_column(headers: list[str]) -> int | None:
+    """Locate Event ID column, including SIEM export names like event_source_windows_event_event_id."""
+    normalized = [_norm_header(h) for h in headers]
+    for name in _EVENT_HEADERS:
+        if name in normalized:
+            return normalized.index(name)
+    for index, name in enumerate(normalized):
+        if name in {"eventrecordid", "recordid"}:
+            continue
+        if any(name.endswith(suffix) for suffix in _EVENT_ID_SUFFIXES):
+            return index
+    if _ID_HEADER in normalized and "eventrecordid" not in normalized and "recordid" not in normalized:
+        return normalized.index(_ID_HEADER)
+    return None
+
+
 def parse_csv(data: bytes) -> ParseResult:
     if b"\x00" in data[:8192] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
         raise ValueError("Файл не похож на текст CSV (обнаружены двоичные данные).")
@@ -92,15 +117,11 @@ def parse_csv(data: bytes) -> ParseResult:
     if not any(h.strip() for h in headers):
         raise ValueError("Строка заголовка CSV пуста.")
 
-    event_idx = _pick(headers, _EVENT_HEADERS)
-    if event_idx is None:
-        normalized = [_norm_header(h) for h in headers]
-        if _ID_HEADER in normalized and "eventrecordid" not in normalized and "recordid" not in normalized:
-            event_idx = normalized.index(_ID_HEADER)
+    event_idx = find_event_id_column(headers)
     if event_idx is None:
         raise ValueError(
-            "Не найден столбец Event ID. Ожидается заголовок EventID, Event ID, EventId или Id "
-            "(Id не используется, если рядом есть EventRecordID)."
+            "Не найден столбец Event ID. Ожидаются EventID / Event ID / Id "
+            "или event_source_windows_event_event_id (и похожие SIEM-имена)."
         )
     channel_idx = _pick(headers, _CHANNEL_HEADERS)
     provider_idx = _pick(headers, _PROVIDER_HEADERS)

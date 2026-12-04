@@ -34,6 +34,10 @@ services:
       FRONTEND_IMAGE: ${FRONTEND_IMAGE:-weba-frontend}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      AUTH_MODE: ${AUTH_MODE:-local}
+      JWT_SECRET: ${JWT_SECRET:-change-me-weba-jwt-secret}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@weba.local}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-ChangeMeNow!}
     volumes:
       - ../data:/data
       - ../backups:/backups

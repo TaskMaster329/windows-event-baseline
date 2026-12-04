@@ -11,10 +11,13 @@ os.environ["DATA_DIR"] = str(Path(__file__).resolve().parent / "data")
 os.environ["BACKUP_DIR"] = str(Path(__file__).resolve().parent / "backups")
 os.environ["APP_VERSION"] = "1.0.0"
 os.environ["GITHUB_REPO"] = ""
+os.environ["AUTH_MODE"] = "none"
 
 from app.config import get_settings
 from app.database import Base, get_engine, reset_engine
+from app.models import Organization
 from app.services.seed import seed_database
+from sqlalchemy import select
 
 
 @pytest.fixture()
@@ -35,3 +38,10 @@ def db():
         reset_engine()
         if TEST_DB.exists():
             TEST_DB.unlink()
+
+
+@pytest.fixture()
+def org_id(db):
+    org = db.scalar(select(Organization).where(Organization.slug == "default"))
+    assert org is not None
+    return org.id
