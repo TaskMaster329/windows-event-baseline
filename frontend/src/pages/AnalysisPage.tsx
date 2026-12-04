@@ -49,6 +49,7 @@ export default function AnalysisPage() {
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
             {new Date(run.analyzed_at).toLocaleString()} · профили: {(run.profile_codes || []).join(", ")}
+            {run.file_count > 1 ? ` · файлов: ${run.file_count}` : ""}
           </p>
         </div>
         <Link className="btn-ghost" to={`/hosts/${run.host_id}`}>
@@ -74,6 +75,24 @@ export default function AnalysisPage() {
       {run.critical_missing > 0 && (
         <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
           Есть Critical Missing. Высокий Compliance Score не отменяет этот пробел. Статус: {run.compliance_status}.
+        </div>
+      )}
+
+      {!!(run.source_files || []).length && (
+        <div className="panel p-4">
+          <h2 className="mb-2 font-medium">Исходные CSV</h2>
+          <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">
+            {run.file_count > 1
+              ? "Несколько выгрузок за разные периоды объединены в один анализ (union Event ID)."
+              : "Один CSV-файл."}
+          </p>
+          <ul className="space-y-1 text-sm">
+            {run.source_files.map((item: any) => (
+              <li key={`${item.index}-${item.filename}`} className="font-mono">
+                {item.index}. {item.filename} · строк {item.row_count} · уникальных ID {item.unique_event_count}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

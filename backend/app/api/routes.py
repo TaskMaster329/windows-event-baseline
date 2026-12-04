@@ -180,25 +180,57 @@ def patch_host(host_id: str, body: HostUpdate, db: Session = Depends(get_db)) ->
 async def upload_csv(
     hostname: str = Form(...),
     profile_codes: str = Form(...),
-    file: UploadFile = File(...),
+    files: list[UploadFile] | None = File(None),
+    file: UploadFile | None = File(None),
     os_version: str | None = Form(None),
     description: str | None = Form(None),
     db: Session = Depends(get_db),
 ) -> dict:
+    """Upload one or more CSV period exports for a single host.
+
+    Multiple files are merged (union of Event ID) into one analysis version.
+    Accepts ``files`` (multi) and legacy single ``file`` for compatibility.
+    """
     settings = get_settings()
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(400, "Файл пуст")
-    if len(raw) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(400, f"Файл больше лимита {settings.max_upload_mb} МБ")
+    uploads: list[UploadFile] = []
+    if files:
+        uploads.extend(files)
+    if file is not None:
+        uploads.append(file)
+    # Deduplicate identical UploadFile objects if both fields somehow overlap.
+    seen_ids: set[int] = set()
+    unique_uploads: list[UploadFile] = []
+    for item in uploads:
+        marker = id(item)
+        if marker in seen_ids:
+            continue
+        seen_ids.add(marker)
+        unique_uploads.append(item)
+    if not unique_uploads:
+        raise HTTPException(400, "Нужен хотя бы один CSV-файл")
+
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    prepared: list[tuple[str, bytes]] = []
+    total = 0
+    for item in unique_uploads:
+        raw = await item.read()
+        name = item.filename or "upload.csv"
+        if not raw:
+            raise HTTPException(400, f"Файл пуст: {name}")
+        total += len(raw)
+        if len(raw) > max_bytes:
+            raise HTTPException(400, f"Файл {name} больше лимита {settings.max_upload_mb} МБ")
+        if total > max_bytes * 4:
+            raise HTTPException(400, f"Суммарный размер файлов больше {settings.max_upload_mb * 4} МБ")
+        prepared.append((name, raw))
+
     codes = [item.strip() for item in profile_codes.replace(";", ",").split(",") if item.strip()]
     try:
         run = run_analysis(
             db,
             hostname=hostname,
             profile_codes=codes,
-            csv_bytes=raw,
-            original_filename=file.filename or "upload.csv",
+            files=prepared,
             os_version=os_version,
             description=description,
         )

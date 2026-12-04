@@ -183,6 +183,8 @@ class AnalysisRun(Base):
     csv_path: Mapped[str] = mapped_column(String(1024), default="")
     csv_sha256: Mapped[str] = mapped_column(String(64), default="")
     original_filename: Mapped[str] = mapped_column(String(512), default="")
+    source_files: Mapped[list] = mapped_column(JSON, default=list)
+    file_count: Mapped[int] = mapped_column(Integer, default=1)
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     unique_event_count: Mapped[int] = mapped_column(Integer, default=0)
     delimiter: Mapped[str] = mapped_column(String(8), default=",")

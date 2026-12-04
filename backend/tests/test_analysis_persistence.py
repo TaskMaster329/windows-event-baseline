@@ -128,3 +128,30 @@ def test_unknown_and_full_coverage_fixtures(db):
         original_filename="unknown.csv",
     )
     assert run.unknown_count >= 1
+
+
+def test_multi_file_upload_merges_into_one_host_version(db):
+    week1 = b"EventID,Channel\n4624,Security\n4625,Security\n"
+    week2 = b"EventID,Channel\n1102,Security\n4688,Security\n"
+    run = run_analysis(
+        db,
+        hostname="DC-MULTI",
+        profile_codes=["domain_controller"],
+        files=[("week1.csv", week1), ("week2.csv", week2)],
+    )
+    assert run.version_number == 1
+    assert run.file_count == 2
+    assert len(run.source_files) == 2
+    assert run.source_files[0]["filename"] == "week1.csv"
+    assert run.unique_event_count == 4
+    present_ids = {event.event_id for event in run.events if event.status == "present"}
+    assert {4624, 4625, 1102, 4688}.issubset(present_ids)
+
+    again = run_analysis(
+        db,
+        hostname="DC-MULTI",
+        profile_codes=["domain_controller"],
+        files=[("week3.csv", week1)],
+    )
+    assert again.version_number == 2
+    assert again.host_id == run.host_id
