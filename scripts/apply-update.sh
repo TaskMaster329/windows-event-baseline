@@ -73,8 +73,19 @@ docker compose --env-file .env images > "${BACKUP_DIR}/images_${stamp}.txt" || t
 
 set_progress 30 fetch "Fetching release sources"
 if [[ -d "$ROOT/.git" ]]; then
+  # Appliance install: discard local edits to tracked files so checkout cannot abort.
+  # Persist runtime state outside git: data/, backups/, deploy/.env, configs/backend.env.
   git -C "$ROOT" fetch --tags --force origin
   git -C "$ROOT" fetch --depth 1 origin main
+  git -C "$ROOT" reset --hard HEAD
+  git -C "$ROOT" clean -fd \
+    -e data \
+    -e backups \
+    -e deploy/.env \
+    -e configs/backend.env \
+    -e deploy/docker-compose.override.yml \
+    || true
+
   if [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1; then
     git -C "$ROOT" checkout -q "v${TARGET_VERSION}"
     echo "checkout=v${TARGET_VERSION}"
@@ -85,6 +96,7 @@ if [[ -d "$ROOT/.git" ]]; then
     git -C "$ROOT" checkout -q FETCH_HEAD
     echo "checkout=$(git -C "$ROOT" rev-parse HEAD) (tag missing, used main tip)"
   fi
+  git -C "$ROOT" reset --hard HEAD
 else
   echo "WARN: no .git under ${ROOT}; rebuilding from existing tree"
 fi
