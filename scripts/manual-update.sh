@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Manual update to a GitHub Release tag (default: latest stable).
+#
+# Usage:
+#   sudo /opt/weba/scripts/manual-update.sh
+#   sudo /opt/weba/scripts/manual-update.sh v1.1.1
+#   sudo WEBA_INSTALL_DIR=/opt/weba /opt/weba/scripts/manual-update.sh 1.1.1
+set -euo pipefail
+
+ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"
+DEPLOY="${ROOT}/deploy"
+BACKUP_DIR="${ROOT}/backups"
+REPO="${WEBA_REPO:-TaskMaster329/windows-event-baseline}"
+REQUESTED="${1:-}"
+
+need_root() {
+  [[ "${EUID}" -eq 0 ]] || { echo "Run as root: sudo bash $0" >&2; exit 1; }
+}
+
+latest_tag() {
+  local tag
+  tag="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+  if [[ -z "$tag" ]]; then
+    # Fallback without API quota: follow /releases/latest redirect
+    tag="$(curl -fsSIL "https://github.com/${REPO}/releases/latest" | tr -d '\r' | awk -F/ 'tolower($0) ~ /^location:/ {print $NF; exit}')"
+  fi
+  echo "${tag}"
+}
+
+normalize_tag() {
+  local v="$1"
+  v="${v#v}"
+  echo "v${v}"
+}
+
+need_root
+[[ -d "$ROOT/.git" ]] || { echo "Not a git install under ${ROOT}" >&2; exit 1; }
+[[ -f "$DEPLOY/.env" ]] || { echo "Missing ${DEPLOY}/.env" >&2; exit 1; }
+
+if [[ -z "$REQUESTED" ]]; then
+  REQUESTED="$(latest_tag)"
+fi
+[[ -n "$REQUESTED" ]] || { echo "Could not determine latest release tag" >&2; exit 1; }
+TAG="$(normalize_tag "$REQUESTED")"
+VERSION="${TAG#v}"
+
+echo "Updating ${ROOT} → ${TAG}"
+mkdir -p "$BACKUP_DIR" "$ROOT/data"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+dump="${BACKUP_DIR}/manual_pg_${stamp}.sql"
+
+echo "[1/5] Backup PostgreSQL → ${dump}"
+cd "$DEPLOY"
+# shellcheck disable=SC1091
+set -a
+# shellcheck source=/dev/null
+source .env
+set +a
+docker compose --env-file .env exec -T postgres \
+  pg_dump -U "${POSTGRES_USER:-weba}" "${POSTGRES_DB:-weba}" > "$dump"
+
+echo "[2/5] Fetch + checkout ${TAG}"
+cd "$ROOT"
+git fetch --tags --force origin
+git fetch --depth 1 origin main
+git reset --hard HEAD
+git clean -fd \
+  -e data \
+  -e backups \
+  -e deploy/.env \
+  -e configs/backend.env \
+  -e deploy/docker-compose.override.yml \
+  || true
+git checkout -q "$TAG"
+git reset --hard HEAD
+
+echo "[3/5] Set APP_VERSION=${VERSION}"
+if grep -q '^APP_VERSION=' "$DEPLOY/.env"; then
+  sed -i "s|^APP_VERSION=.*|APP_VERSION=${VERSION}|" "$DEPLOY/.env"
+else
+  echo "APP_VERSION=${VERSION}" >> "$DEPLOY/.env"
+fi
+
+echo "[4/5] Build images"
+bash "$ROOT/scripts/systemd-exec.sh" build
+
+echo "[5/5] Restart service"
+if systemctl is-active --quiet weba.service 2>/dev/null || systemctl list-unit-files weba.service 2>/dev/null | grep -q weba.service; then
+  systemctl restart weba.service
+else
+  bash "$ROOT/scripts/systemd-exec.sh" reload
+fi
+
+port="$(awk -F= '/^WEBA_PORT=/{print $2; exit}' "$DEPLOY/.env" | tr -d '\r')"
+port="${port:-8080}"
+ok=0
+for _ in $(seq 1 40); do
+  if curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
+    ok=1
+    break
+  fi
+  sleep 3
+done
+
+if [[ "$ok" != "1" ]]; then
+  echo "Update finished, but health check timed out. Check: systemctl status weba"
+  echo "Backup kept at: ${dump}"
+  exit 1
+fi
+
+echo
+echo "OK: updated to ${TAG}"
+echo "Backup: ${dump}"
+echo "Health: http://127.0.0.1:${port}/api/health"
+echo "git:    $(git -C "$ROOT" rev-parse --short HEAD)"

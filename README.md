@@ -31,6 +31,27 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 | Backups | `/opt/weba/backups` |
 | Service | `systemctl start\|stop\|restart\|reload\|status weba` |
 | Updates | UI → Настройки → «Проверить обновления» / «Обновить» |
+| Manual update | `sudo /opt/weba/scripts/manual-update.sh` (или `… v1.1.1`) |
+
+## Обновление
+
+### С кнопки
+
+UI → **Настройки** → **Проверить обновления** → **Обновить**
+
+Нужен GitHub Release с тегом новее текущего `APP_VERSION`. Лог: `/opt/weba/data/update.log`.
+
+### Вручную
+
+```bash
+# последний релиз
+sudo /opt/weba/scripts/manual-update.sh
+
+# конкретный тег
+sudo /opt/weba/scripts/manual-update.sh v1.1.1
+```
+
+Подробности и команды без скрипта: [docs/updates.md](docs/updates.md).
 
 ## Repository layout
 
@@ -83,13 +104,8 @@ UI: http://localhost:8080
 
 ## Обновления
 
-1. UI → Настройки → «Проверить обновления» (GitHub Releases API, SemVer).
-2. «Обновить» пишет `/opt/weba/data/update.requested`.
-3. `weba-update.path` запускает `scripts/apply-update.sh`:
-   - backup PostgreSQL
-   - `git fetch` + rebuild images
-   - `systemctl restart weba`
-   - healthcheck; при ошибке — откат dump
+**Кнопка:** Настройки → Проверить → Обновить.  
+**Вручную:** `sudo /opt/weba/scripts/manual-update.sh [vX.Y.Z]`.
 
 Подробнее: [docs/updates.md](docs/updates.md), [docs/releases.md](docs/releases.md).
 
