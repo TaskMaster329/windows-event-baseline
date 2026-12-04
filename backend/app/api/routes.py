@@ -1347,6 +1347,9 @@ def _request_host_update(*, db: Session, hard: bool = False, to_version: str | N
     marker.parent.mkdir(parents=True, exist_ok=True)
     # Remove first so systemd PathChanged re-fires even if a previous request stuck.
     marker.unlink(missing_ok=True)
+    if hard:
+        # Drop stuck UI status like «90% · health — Waiting for health check».
+        progress.unlink(missing_ok=True)
     body = (
         f"requestedAt={datetime.now(timezone.utc).isoformat()}\n"
         f"fromVersion={settings.app_version}\n"
@@ -1360,10 +1363,10 @@ def _request_host_update(*, db: Session, hard: bool = False, to_version: str | N
     progress.write_text(
         json.dumps(
             {
-                "percent": 2,
-                "phase": "queued",
+                "percent": 0 if hard else 2,
+                "phase": "hard" if hard else "queued",
                 "message": (
-                    "Hard update в очереди (systemd): reset --hard, clean, build --no-cache…"
+                    "Hard update: сброшен застрявший прогресс, в очереди systemd (reset/clean/no-cache)…"
                     if hard
                     else "Ожидание host apply (systemd)…"
                 ),
