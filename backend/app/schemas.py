@@ -3,9 +3,26 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+
+def _normalize_login_email(value: str) -> str:
+    """Accept appliance emails including reserved TLDs like .local."""
+    email = (value or "").strip().lower()
+    if "@" not in email or " " in email:
+        raise ValueError("Некорректный email")
+    local, _, domain = email.partition("@")
+    if not local or not domain or "." not in domain:
+        raise ValueError("Некорректный email")
+    if len(email) > 255:
+        raise ValueError("Email слишком длинный")
+    return email
+
+
+# Not EmailStr: email-validator rejects .local / special-use domains used in on-prem installs.
+LoginEmail = Annotated[str, AfterValidator(_normalize_login_email)]
 
 
 class ORMModel(BaseModel):

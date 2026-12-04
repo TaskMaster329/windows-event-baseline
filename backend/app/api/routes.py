@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -33,6 +33,7 @@ from app.schemas import (
     CatalogCreate,
     CatalogUpdate,
     HostUpdate,
+    LoginEmail,
     ProfileCreate,
     ProfileUpdate,
     RequirementIn,
@@ -68,7 +69,7 @@ router = APIRouter()
 
 
 class LoginBody(BaseModel):
-    email: EmailStr
+    email: LoginEmail
     password: str = Field(min_length=1)
 
 
@@ -78,7 +79,7 @@ class OrgCreateBody(BaseModel):
 
 
 class MemberCreateBody(BaseModel):
-    email: EmailStr
+    email: LoginEmail
     role: str = "analyst"
     password: str | None = None
 
