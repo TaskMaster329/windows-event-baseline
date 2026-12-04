@@ -63,7 +63,7 @@ from app.services.organizations import (
     serialize_organization,
     update_organization,
 )
-from app.services.rbac import ALL_PERMISSIONS, roles_catalog
+from app.services.rbac import ALL_PERMISSIONS, permissions_for, roles_catalog
 from app.services.baselines import (
     add_requirement,
     compare_baseline_versions,
@@ -169,11 +169,16 @@ def auth_login(body: LoginBody, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(401, "Неверный email или пароль")
     token = create_access_token(user.id, settings)
     payload = serialize_user(user)
+    orgs = payload["organizations"]
+    primary_role = orgs[0]["role"] if orgs else "analyst"
+
     return {
         "access_token": token,
         "token_type": "bearer",
         "user": payload,
-        "organizations": payload["organizations"],
+        "organizations": orgs,
+        "role": primary_role,
+        "permissions": permissions_for(primary_role, is_superadmin=user.is_superadmin),
     }
 
 

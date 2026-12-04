@@ -209,8 +209,9 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <label className="flex items-center gap-2 text-sm">
                   <span className="hidden text-ink-600 sm:inline dark:text-paper-300">Орг.</span>
                   <select
-                    className="input max-w-[12rem] py-1.5 text-sm"
+                    className="input max-w-[18rem] py-1.5 font-mono text-sm"
                     value={orgId || ""}
+                    title="Организация (slug)"
                     onChange={(e) => {
                       setOrgId(e.target.value);
                       window.location.reload();
@@ -218,7 +219,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   >
                     {organizations.map((org) => (
                       <option key={org.id} value={org.id}>
-                        {org.name}
+                        {org.slug ? `${org.name} (${org.slug})` : org.name}
                       </option>
                     ))}
                   </select>

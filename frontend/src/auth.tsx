@@ -30,7 +30,7 @@ const FULL_PERMISSIONS = [
   "roles.read",
 ];
 
-type Org = { id: string; name: string; slug: string; role?: string };
+export type Org = { id: string; name: string; slug: string; role?: string };
 type User = {
   id: string;
   email: string;
@@ -38,6 +38,8 @@ type User = {
   is_superadmin: boolean;
   organizations: Org[];
 };
+
+type RefreshOpts = { token?: string | null; orgId?: string | null };
 
 type AuthState = {
   token: string | null;
@@ -49,10 +51,15 @@ type AuthState = {
   authMode: string;
   ready: boolean;
   can: (perm: string) => boolean;
-  setSession: (token: string, user: User, orgId?: string) => void;
+  setSession: (
+    token: string,
+    user: User,
+    orgId?: string,
+    extras?: { role?: string | null; permissions?: string[] }
+  ) => void;
   setOrgId: (orgId: string) => void;
   logout: () => void;
-  refreshMe: () => Promise<void>;
+  refreshMe: (opts?: RefreshOpts) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -70,7 +77,9 @@ async function rawApi<T>(path: string, init?: RequestInit, token?: string | null
     } catch {
       /* ignore */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    const error = new Error(typeof detail === "string" ? detail : JSON.stringify(detail)) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") || "";
@@ -88,74 +97,137 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authMode, setAuthMode] = useState("local");
   const [ready, setReady] = useState(false);
 
-  const setOrgId = (id: string) => {
+  const setOrgId = useCallback((id: string) => {
     setOrgIdState(id);
     localStorage.setItem(ORG_KEY, id);
-  };
+  }, []);
 
-  const setSession = (nextToken: string, nextUser: User, preferredOrg?: string) => {
-    localStorage.setItem(TOKEN_KEY, nextToken);
-    setToken(nextToken);
-    setUser(nextUser);
-    const orgs = nextUser.organizations || [];
-    setOrganizations(orgs);
-    const chosen = preferredOrg || orgId || orgs[0]?.id || null;
-    if (chosen) {
-      localStorage.setItem(ORG_KEY, chosen);
-      setOrgIdState(chosen);
-    }
-  };
-
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
     setOrganizations([]);
     setRole(null);
     setPermissions([]);
-  };
+  }, []);
 
-  const refreshMe = async () => {
-    const health = await rawApi<{ auth_mode?: string }>("/health");
-    const mode = health.auth_mode || "local";
-    setAuthMode(mode);
-    if (mode === "none") {
-      const orgs = await rawApi<Org[]>("/orgs", undefined, null, orgId);
-      setOrganizations(orgs);
-      if (!orgId && orgs[0]?.id) setOrgId(orgs[0].id);
-      setUser(null);
-      setRole("owner");
-      setPermissions(FULL_PERMISSIONS);
-      setReady(true);
-      return;
-    }
-    if (!token) {
-      setRole(null);
-      setPermissions([]);
-      setReady(true);
-      return;
-    }
-    try {
-      const me = await rawApi<{
-        user: User;
-        organization?: Org;
-        role?: string;
-        permissions?: string[];
-      }>("/auth/me", undefined, token, orgId);
+  const applyMe = useCallback(
+    (me: { user: User; organization?: Org; role?: string; permissions?: string[] }, orgsFallback?: Org[]) => {
       setUser(me.user);
       setRole(me.role ?? null);
-      setPermissions(me.permissions ?? []);
-      const orgs = me.user?.organizations || (await rawApi<Org[]>("/orgs", undefined, token, orgId));
+      setPermissions(Array.isArray(me.permissions) ? me.permissions : []);
+      const orgs = me.user?.organizations?.length ? me.user.organizations : orgsFallback || [];
       setOrganizations(orgs);
-      if (!orgId && (me.organization?.id || orgs[0]?.id)) {
-        setOrgId(me.organization?.id || orgs[0].id);
+      const membershipIds = new Set(orgs.map((item) => item.id));
+      const preferred = me.organization?.id;
+      const stored = localStorage.getItem(ORG_KEY);
+      let chosen = preferred || stored || orgs[0]?.id || null;
+      if (chosen && membershipIds.size && !membershipIds.has(chosen)) {
+        chosen = orgs[0]?.id || null;
       }
-    } catch {
-      logout();
-    } finally {
-      setReady(true);
-    }
-  };
+      if (chosen) {
+        localStorage.setItem(ORG_KEY, chosen);
+        setOrgIdState(chosen);
+      }
+    },
+    []
+  );
+
+  const refreshMe = useCallback(
+    async (opts?: RefreshOpts) => {
+      const health = await rawApi<{ auth_mode?: string }>("/health");
+      const mode = health.auth_mode || "local";
+      setAuthMode(mode);
+
+      const activeToken = opts && "token" in opts ? opts.token ?? null : token;
+      let activeOrg = opts && "orgId" in opts ? opts.orgId ?? null : orgId;
+
+      if (mode === "none") {
+        const orgs = await rawApi<Org[]>("/orgs", undefined, null, activeOrg);
+        setOrganizations(orgs);
+        if (!activeOrg && orgs[0]?.id) setOrgId(orgs[0].id);
+        setUser(null);
+        setRole("owner");
+        setPermissions(FULL_PERMISSIONS);
+        setReady(true);
+        return;
+      }
+
+      if (!activeToken) {
+        setRole(null);
+        setPermissions([]);
+        setReady(true);
+        return;
+      }
+
+      const loadMe = (orgHeader: string | null) =>
+        rawApi<{
+          user: User;
+          organization?: Org;
+          role?: string;
+          permissions?: string[];
+        }>("/auth/me", undefined, activeToken, orgHeader);
+
+      try {
+        let me;
+        try {
+          me = await loadMe(activeOrg);
+        } catch (err: any) {
+          // Stale X-Org-Id from another account → retry without org header.
+          if (activeOrg && (err?.status === 403 || err?.status === 404)) {
+            localStorage.removeItem(ORG_KEY);
+            setOrgIdState(null);
+            activeOrg = null;
+            me = await loadMe(null);
+          } else {
+            throw err;
+          }
+        }
+        applyMe(me);
+      } catch {
+        logout();
+      } finally {
+        setReady(true);
+      }
+    },
+    [token, orgId, setOrgId, applyMe, logout]
+  );
+
+  const setSession = useCallback(
+    (
+      nextToken: string,
+      nextUser: User,
+      preferredOrg?: string,
+      extras?: { role?: string | null; permissions?: string[] }
+    ) => {
+      localStorage.setItem(TOKEN_KEY, nextToken);
+      setToken(nextToken);
+      setUser(nextUser);
+      const orgs = nextUser.organizations || [];
+      setOrganizations(orgs);
+      // Apply login payload immediately so RequirePerm does not flash "Нет доступа".
+      if (extras?.role !== undefined) setRole(extras.role ?? null);
+      if (Array.isArray(extras?.permissions)) setPermissions(extras.permissions);
+      const membershipIds = new Set(orgs.map((item) => item.id));
+      // Prefer explicit org from this login over a stale tenant id in localStorage.
+      let chosen = preferredOrg || orgs[0]?.id || null;
+      if (!chosen) {
+        const stored = localStorage.getItem(ORG_KEY);
+        if (stored && membershipIds.has(stored)) chosen = stored;
+      }
+      if (chosen && membershipIds.size && !membershipIds.has(chosen)) {
+        chosen = orgs[0]?.id || null;
+      }
+      if (chosen) {
+        localStorage.setItem(ORG_KEY, chosen);
+        setOrgIdState(chosen);
+      } else {
+        localStorage.removeItem(ORG_KEY);
+        setOrgIdState(null);
+      }
+    },
+    []
+  );
 
   const can = useCallback(
     (perm: string) => {
@@ -186,7 +258,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshMe,
     }),
-    [token, orgId, user, organizations, role, permissions, authMode, ready, can]
+    [token, orgId, user, organizations, role, permissions, authMode, ready, can, setSession, setOrgId, logout, refreshMe]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

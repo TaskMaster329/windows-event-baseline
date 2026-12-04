@@ -4,13 +4,14 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 
 export default function LoginPage() {
-  const { authMode, token, setSession, refreshMe, ready } = useAuth();
+  const { authMode, token, setSession, refreshMe, ready, permissions } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (ready && (authMode === "none" || token)) {
+  // Wait until permissions are present so we do not land on "Нет доступа".
+  if (ready && !busy && (authMode === "none" || (token && permissions.length > 0))) {
     return <Navigate to="/" replace />;
   }
 
@@ -25,8 +26,12 @@ export default function LoginPage() {
         body: JSON.stringify({ email: email.trim(), password }),
       });
       setPassword("");
-      setSession(result.access_token, result.user, result.organizations?.[0]?.id);
-      await refreshMe();
+      const firstOrg = result.organizations?.[0]?.id as string | undefined;
+      setSession(result.access_token, result.user, firstOrg, {
+        role: result.role ?? null,
+        permissions: Array.isArray(result.permissions) ? result.permissions : [],
+      });
+      await refreshMe({ token: result.access_token, orgId: firstOrg ?? null });
     } catch (err: any) {
       setPassword("");
       setError(err.message || "Ошибка входа");

@@ -23,8 +23,12 @@ import SystemSettingsPage from "./pages/admin/SystemSettingsPage";
 import { useAuth } from "./auth";
 
 export function RequirePerm({ perm, children }: { perm: string; children: ReactNode }) {
-  const { can, ready } = useAuth();
+  const { can, ready, token, permissions, authMode } = useAuth();
   if (!ready) return <div className="text-sm text-ink-600">Загрузка…</div>;
+  // Token present but permissions not hydrated yet (login race) — wait, don't flash deny.
+  if (authMode !== "none" && token && permissions.length === 0) {
+    return <div className="text-sm text-ink-600">Загрузка…</div>;
+  }
   if (!can(perm)) {
     return (
       <div className="panel p-6">
