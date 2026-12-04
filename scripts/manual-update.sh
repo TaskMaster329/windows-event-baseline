@@ -117,9 +117,13 @@ git clean -fd \
   -e data \
   -e backups \
   -e deploy/.env \
+  -e deploy/certs \
   -e configs/backend.env \
   -e deploy/docker-compose.override.yml \
   || true
+if [[ -f "$DEPLOY/.env" ]] && ! grep -q '^WEBA_HTTP_PORT=' "$DEPLOY/.env"; then
+  echo "WEBA_HTTP_PORT=80" >> "$DEPLOY/.env"
+fi
 if [[ "$HARD_MODE" -eq 1 ]]; then
   git checkout -f -q "$TAG"
   git reset --hard "$TAG"
@@ -153,11 +157,12 @@ else
   bash "$ROOT/scripts/systemd-exec.sh" reload
 fi
 
+bash "$ROOT/scripts/ensure-tls-cert.sh" || true
 port="$(awk -F= '/^WEBA_PORT=/{print $2; exit}' "$DEPLOY/.env" | tr -d '\r')"
-port="${port:-8080}"
+port="${port:-443}"
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
+  if curl -fkSs "https://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
     ok=1
     break
   fi
@@ -173,5 +178,5 @@ fi
 echo
 echo "OK: updated to ${TAG}"
 echo "Backup: ${dump}"
-echo "Health: http://127.0.0.1:${port}/api/health"
+echo "Health: https://127.0.0.1:${port}/api/health  (self-signed → curl -k)"
 echo "git:    $(git -C "$ROOT" rev-parse --short HEAD)"

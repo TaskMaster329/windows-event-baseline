@@ -5,14 +5,15 @@
 #
 # Env:
 #   WEBA_INSTALL_DIR  WEBA_REPO_URL  WEBA_REPO_REF  WEBA_PUBLIC_HOST
-#   WEBA_PORT  WEBA_SKIP_CLONE  WEBA_VERBOSE=1
+#   WEBA_PORT  WEBA_HTTP_PORT  WEBA_SKIP_CLONE  WEBA_VERBOSE=1
 set -euo pipefail
 
 REPO_URL="${WEBA_REPO_URL:-https://github.com/TaskMaster329/windows-event-baseline.git}"
 REPO_REF="${WEBA_REPO_REF:-main}"
 INSTALL_DIR="${WEBA_INSTALL_DIR:-/opt/weba}"
 PUBLIC_HOST="${WEBA_PUBLIC_HOST:-}"
-WEBA_PORT="${WEBA_PORT:-8080}"
+WEBA_PORT="${WEBA_PORT:-443}"
+WEBA_HTTP_PORT="${WEBA_HTTP_PORT:-80}"
 VERBOSE="${WEBA_VERBOSE:-0}"
 LOG_FILE="${WEBA_INSTALL_LOG:-/tmp/weba-install.log}"
 
@@ -227,6 +228,18 @@ step_config() {
     sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand_secret)|" "$ef"
     sed -i "s|^UPDATER_TOKEN=.*|UPDATER_TOKEN=$(rand_secret)|" "$ef"
     sed -i "s|^WEBA_PORT=.*|WEBA_PORT=${WEBA_PORT}|" "$ef"
+    if grep -q '^WEBA_HTTP_PORT=' "$ef"; then
+      sed -i "s|^WEBA_HTTP_PORT=.*|WEBA_HTTP_PORT=${WEBA_HTTP_PORT}|" "$ef"
+    else
+      echo "WEBA_HTTP_PORT=${WEBA_HTTP_PORT}" >> "$ef"
+    fi
+    if [[ -n "$PUBLIC_HOST" ]]; then
+      if grep -q '^WEBA_PUBLIC_HOST=' "$ef"; then
+        sed -i "s|^WEBA_PUBLIC_HOST=.*|WEBA_PUBLIC_HOST=${PUBLIC_HOST}|" "$ef"
+      else
+        echo "WEBA_PUBLIC_HOST=${PUBLIC_HOST}" >> "$ef"
+      fi
+    fi
     sed -i "s|^DOCKER_GID=.*|DOCKER_GID=${docker_gid}|" "$ef"
     sed -i "s|^GITHUB_REPO=.*|GITHUB_REPO=TaskMaster329/windows-event-baseline|" "$ef"
     chmod 600 "$ef"
@@ -236,7 +249,21 @@ step_config() {
     else
       echo "DOCKER_GID=${docker_gid}" >> "$ef"
     fi
+    if ! grep -q '^WEBA_HTTP_PORT=' "$ef"; then
+      echo "WEBA_HTTP_PORT=${WEBA_HTTP_PORT}" >> "$ef"
+    fi
+    if [[ -n "$PUBLIC_HOST" ]]; then
+      if grep -q '^WEBA_PUBLIC_HOST=' "$ef"; then
+        sed -i "s|^WEBA_PUBLIC_HOST=.*|WEBA_PUBLIC_HOST=${PUBLIC_HOST}|" "$ef"
+      else
+        echo "WEBA_PUBLIC_HOST=${PUBLIC_HOST}" >> "$ef"
+      fi
+    fi
   fi
+
+  # Self-signed TLS for edge nginx (idempotent).
+  WEBA_PUBLIC_HOST="${PUBLIC_HOST:-${WEBA_PUBLIC_HOST:-weba.local}}" \
+    bash "$INSTALL_DIR/scripts/ensure-tls-cert.sh"
 
   chown -R 10001:10001 "$INSTALL_DIR/data" "$INSTALL_DIR/backups" 2>/dev/null || true
   ok_step "Configuration ready"
@@ -249,6 +276,7 @@ step_service() {
     "$INSTALL_DIR/scripts/apply-update.sh" \
     "$INSTALL_DIR/scripts/manual-update.sh" \
     "$INSTALL_DIR/scripts/hard-update.sh" \
+    "$INSTALL_DIR/scripts/ensure-tls-cert.sh" \
     "$INSTALL_DIR/scripts/install.sh"
   install -m 0644 "$INSTALL_DIR/packaging/systemd/weba.service" /etc/systemd/system/weba.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.service" /etc/systemd/system/weba-update.service
@@ -283,8 +311,8 @@ step_ready() {
   begin_step "Waiting for health check"
   local i
   for i in $(seq 1 60); do
-    if curl -fsS "http://127.0.0.1:${WEBA_PORT}/api/health" >/dev/null 2>&1; then
-      ok_step "WEBA is healthy"
+    if curl -fkSs "https://127.0.0.1:${WEBA_PORT}/api/health" >/dev/null 2>&1; then
+      ok_step "WEBA is healthy (HTTPS)"
       return 0
     fi
     sleep 3
@@ -301,7 +329,8 @@ summary() {
   echo "  ${C_GREEN}${C_BOLD}│ Installation complete                    │${C_RESET}"
   echo "  ${C_GREEN}${C_BOLD}╰──────────────────────────────────────────╯${C_RESET}"
   echo
-  echo "  ${C_BOLD}URL${C_RESET}      http://${host}:${WEBA_PORT}/"
+  echo "  ${C_BOLD}URL${C_RESET}      https://${host}:${WEBA_PORT}/"
+  echo "  ${C_BOLD}TLS${C_RESET}      self-signed → ${INSTALL_DIR}/deploy/certs/"
   echo "  ${C_BOLD}Install${C_RESET}  ${INSTALL_DIR}"
   echo "  ${C_BOLD}Data${C_RESET}     ${INSTALL_DIR}/data"
   echo "  ${C_BOLD}Backups${C_RESET}  ${INSTALL_DIR}/backups"
@@ -310,6 +339,7 @@ summary() {
   echo "  ${C_BOLD}Manage${C_RESET}"
   echo "  ${C_DIM}systemctl start|stop|restart|reload|status weba${C_RESET}"
   echo "  ${C_DIM}Updates: UI → Настройки → Проверить обновления${C_RESET}"
+  echo "  ${C_DIM}Browser will warn about the self-signed certificate — that is expected.${C_RESET}"
   echo
 }
 

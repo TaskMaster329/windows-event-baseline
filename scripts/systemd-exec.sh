@@ -11,6 +11,9 @@ COMPOSE=(docker compose --env-file .env)
 cd "$DEPLOY"
 [[ -f .env ]] || { echo "missing $DEPLOY/.env" >&2; exit 1; }
 
+# Ensure self-signed TLS material exists before nginx starts.
+bash "$ROOT/scripts/ensure-tls-cert.sh"
+
 cmd="${1:-}"
 case "$cmd" in
   start)
