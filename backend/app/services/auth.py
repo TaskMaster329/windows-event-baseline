@@ -257,7 +257,7 @@ def remove_org_member(db: Session, organization_id: str, user_id: str) -> None:
     )
     if membership is None:
         raise ValueError("Участник не найден в организации.")
-    if membership.user.is_superadmin and membership.role == "owner":
+    if membership.role == "owner":
         owners = db.scalars(
             select(OrgMembership).where(
                 OrgMembership.organization_id == organization_id,
@@ -267,3 +267,115 @@ def remove_org_member(db: Session, organization_id: str, user_id: str) -> None:
         if len(list(owners)) <= 1:
             raise ValueError("Нельзя удалить последнего owner.")
     db.delete(membership)
+
+
+def manageable_org_ids(db: Session, user: User | None, *, is_superadmin: bool) -> list[str]:
+    """Organizations where the actor may change memberships."""
+    if is_superadmin or user is None:
+        return list(db.scalars(select(Organization.id).where(Organization.is_active.is_(True))).all())
+    rows = db.scalars(
+        select(OrgMembership).where(
+            OrgMembership.user_id == user.id,
+            OrgMembership.role.in_(("owner", "admin")),
+        )
+    ).all()
+    return [item.organization_id for item in rows]
+
+
+def sync_user_memberships(
+    db: Session,
+    user_id: str,
+    desired: list[dict],
+    *,
+    allowed_org_ids: list[str],
+) -> User:
+    """Set memberships for organizations the actor is allowed to manage.
+
+    ``desired`` items: ``{"organization_id": "...", "role": "analyst"}``.
+    Orgs outside ``allowed_org_ids`` are left untouched.
+    Unchecked allowed orgs are removed (with last-owner protection).
+    """
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .options(selectinload(User.memberships).selectinload(OrgMembership.organization))
+    )
+    if user is None:
+        raise ValueError("Пользователь не найден.")
+
+    allowed = set(allowed_org_ids)
+    wanted: dict[str, str] = {}
+    for item in desired:
+        org_id = (item.get("organization_id") or "").strip()
+        role = (item.get("role") or "analyst").strip()
+        if not org_id:
+            continue
+        if org_id not in allowed:
+            raise ValueError(f"Нет права управлять организацией {org_id}.")
+        if role not in {"owner", "admin", "analyst"}:
+            raise ValueError("Роль должна быть owner, admin или analyst.")
+        wanted[org_id] = role
+
+    current_by_org = {m.organization_id: m for m in user.memberships}
+
+    for org_id, role in wanted.items():
+        existing = current_by_org.get(org_id)
+        if existing is None:
+            org = db.get(Organization, org_id)
+            if org is None or not org.is_active:
+                raise ValueError(f"Организация не найдена: {org_id}")
+            db.add(OrgMembership(organization_id=org_id, user_id=user.id, role=role))
+        elif existing.role != role:
+            existing.role = role
+
+    for org_id, membership in list(current_by_org.items()):
+        if org_id not in allowed:
+            continue
+        if org_id in wanted:
+            continue
+        if membership.role == "owner":
+            owners = db.scalars(
+                select(OrgMembership).where(
+                    OrgMembership.organization_id == org_id,
+                    OrgMembership.role == "owner",
+                )
+            ).all()
+            if len(list(owners)) <= 1:
+                raise ValueError(f"Нельзя убрать последнего owner из организации {membership.organization.slug}.")
+        db.delete(membership)
+
+    db.flush()
+    db.refresh(user)
+    return user
+
+
+def create_user_with_memberships(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    full_name: str = "",
+    memberships: list[dict],
+    allowed_org_ids: list[str],
+) -> User:
+    email = email.strip().lower()
+    if not email:
+        raise ValueError("Email обязателен.")
+    if len(password or "") < 8:
+        raise ValueError("Пароль не короче 8 символов.")
+    if not memberships:
+        raise ValueError("Выберите хотя бы одну организацию.")
+    existing = db.scalar(select(User).where(User.email == email))
+    if existing is not None:
+        raise ValueError("Пользователь с таким email уже существует. Откройте его и отметьте организации.")
+    user = User(
+        email=email,
+        full_name=(full_name or email.split("@")[0]).strip(),
+        password_hash=hash_password(password),
+        is_active=True,
+        is_superadmin=False,
+    )
+    db.add(user)
+    db.flush()
+    sync_user_memberships(db, user.id, memberships, allowed_org_ids=allowed_org_ids)
+    return user

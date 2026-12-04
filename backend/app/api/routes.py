@@ -46,8 +46,12 @@ from app.services.auth import (
     authenticate_user,
     create_access_token,
     create_organization,
+    create_user_with_memberships,
+    hash_password,
+    manageable_org_ids,
     remove_org_member,
     serialize_user,
+    sync_user_memberships,
     update_org_member,
 )
 from app.services.organizations import (
@@ -109,6 +113,25 @@ class MemberUpdateBody(BaseModel):
     role: str | None = None
     is_active: bool | None = None
     password: str | None = None
+
+
+class MembershipItem(BaseModel):
+    organization_id: str
+    role: str = "analyst"
+
+
+class UserMembershipsBody(BaseModel):
+    memberships: list[MembershipItem] = Field(default_factory=list)
+    is_active: bool | None = None
+    password: str | None = None
+
+
+class UserCreateBody(BaseModel):
+    email: LoginEmail
+    password: str = Field(min_length=8)
+    full_name: str = ""
+    memberships: list[MembershipItem] = Field(default_factory=list)
+    is_active: bool = True
 
 
 def _err(exc: Exception) -> HTTPException:
@@ -375,26 +398,145 @@ def get_roles_catalog(ctx: AuthContext = Depends(require_permission("roles.read"
     }
 
 
+def _serialize_directory_user(user: User) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "is_active": user.is_active,
+        "is_superadmin": user.is_superadmin,
+        "organizations": [
+            {
+                "id": m.organization_id,
+                "name": m.organization.name,
+                "slug": m.organization.slug,
+                "role": m.role,
+                "is_active": m.organization.is_active,
+            }
+            for m in user.memberships
+        ],
+    }
+
+
 @router.get("/admin/users")
 def admin_list_users(
-    ctx: AuthContext = Depends(require_permission("users.manage")),
+    ctx: AuthContext = Depends(require_permission("org.members.read")),
     db: Session = Depends(get_db),
-) -> list[dict]:
-    rows = db.scalars(select(User).options(selectinload(User.memberships).selectinload(OrgMembership.organization))).all()
-    return [
-        {
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "is_active": user.is_active,
-            "is_superadmin": user.is_superadmin,
-            "organizations": [
-                {"id": m.organization_id, "name": m.organization.name, "slug": m.organization.slug, "role": m.role}
-                for m in user.memberships
-            ],
-        }
-        for user in rows
-    ]
+) -> dict:
+    """Directory of users + orgs the caller can assign via checkboxes."""
+    managed_ids = manageable_org_ids(db, ctx.user, is_superadmin=ctx.is_superadmin)
+    orgs = []
+    if managed_ids:
+        orgs = list(
+            db.scalars(
+                select(Organization)
+                .where(Organization.id.in_(managed_ids))
+                .order_by(Organization.name)
+            ).all()
+        )
+    if ctx.is_superadmin or ctx.can("users.manage"):
+        users = list(
+            db.scalars(select(User).options(selectinload(User.memberships).selectinload(OrgMembership.organization)).order_by(User.email)).all()
+        )
+    elif managed_ids:
+        member_user_ids = db.scalars(
+            select(OrgMembership.user_id).where(OrgMembership.organization_id.in_(managed_ids)).distinct()
+        ).all()
+        users = list(
+            db.scalars(
+                select(User)
+                .where(User.id.in_(list(member_user_ids)))
+                .options(selectinload(User.memberships).selectinload(OrgMembership.organization))
+                .order_by(User.email)
+            ).all()
+        ) if member_user_ids else []
+    else:
+        users = []
+    return {
+        "organizations": [
+            {
+                "id": org.id,
+                "name": org.name,
+                "slug": org.slug,
+                "description": org.description or "",
+                "is_active": org.is_active,
+            }
+            for org in orgs
+        ],
+        "users": [_serialize_directory_user(user) for user in users],
+        "manageable_org_ids": managed_ids,
+    }
+
+
+@router.put("/users/{user_id}/memberships")
+def put_user_memberships(
+    user_id: str,
+    body: UserMembershipsBody,
+    ctx: AuthContext = Depends(require_permission("org.members.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    allowed = manageable_org_ids(db, ctx.user, is_superadmin=ctx.is_superadmin)
+    try:
+        user = sync_user_memberships(
+            db,
+            user_id,
+            [item.model_dump() for item in body.memberships],
+            allowed_org_ids=allowed,
+        )
+        if body.is_active is not None:
+            if user.is_superadmin and not body.is_active:
+                raise ValueError("Нельзя деактивировать superadmin.")
+            user.is_active = body.is_active
+        if body.password:
+            if len(body.password) < 8:
+                raise ValueError("Пароль не короче 8 символов.")
+            user.password_hash = hash_password(body.password)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(
+        db,
+        "user.memberships_synced",
+        entity_type="user",
+        entity_id=user_id,
+        details={"orgs": [item.organization_id for item in body.memberships]},
+    )
+    db.commit()
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .options(selectinload(User.memberships).selectinload(OrgMembership.organization))
+    )
+    return _serialize_directory_user(user)
+
+
+@router.post("/admin/users")
+def admin_create_user(
+    body: UserCreateBody,
+    ctx: AuthContext = Depends(require_permission("org.members.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    allowed = manageable_org_ids(db, ctx.user, is_superadmin=ctx.is_superadmin)
+    try:
+        user = create_user_with_memberships(
+            db,
+            email=body.email,
+            password=body.password,
+            full_name=body.full_name,
+            memberships=[item.model_dump() for item in body.memberships],
+            allowed_org_ids=allowed,
+        )
+        if not body.is_active:
+            user.is_active = False
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "user.created", entity_type="user", entity_id=user.id, details={"email": body.email})
+    db.commit()
+    user = db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .options(selectinload(User.memberships).selectinload(OrgMembership.organization))
+    )
+    return _serialize_directory_user(user)
 
 
 @router.get("/dashboard")
