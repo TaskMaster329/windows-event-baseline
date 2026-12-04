@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import { ReactNode } from "react";
 import Layout from "./components/Layout";
 import DashboardPage from "./pages/DashboardPage";
 import HostsPage from "./pages/HostsPage";
@@ -13,6 +14,26 @@ import ReportsPage from "./pages/ReportsPage";
 import SettingsPage from "./pages/SettingsPage";
 import LoginPage from "./pages/LoginPage";
 import MatrixPage from "./pages/MatrixPage";
+import UsersPage from "./pages/admin/UsersPage";
+import RolesPage from "./pages/admin/RolesPage";
+import AuditPage from "./pages/admin/AuditPage";
+import UpdatesPage from "./pages/admin/UpdatesPage";
+import SystemSettingsPage from "./pages/admin/SystemSettingsPage";
+import { useAuth } from "./auth";
+
+export function RequirePerm({ perm, children }: { perm: string; children: ReactNode }) {
+  const { can, ready } = useAuth();
+  if (!ready) return <div className="text-sm text-ink-600">Загрузка…</div>;
+  if (!can(perm)) {
+    return (
+      <div className="panel p-6">
+        <h1 className="page-title">Нет доступа</h1>
+        <p className="page-subtitle">Недостаточно прав: {perm}</p>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
 
 export default function App() {
   return (
@@ -23,18 +44,58 @@ export default function App() {
         element={
           <Layout>
             <Routes>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/hosts" element={<HostsPage />} />
-              <Route path="/hosts/:id" element={<HostDetailPage />} />
-              <Route path="/matrix" element={<MatrixPage />} />
-              <Route path="/upload" element={<UploadPage />} />
-              <Route path="/history" element={<HistoryPage />} />
-              <Route path="/analyses/:id" element={<AnalysisPage />} />
-              <Route path="/baselines" element={<BaselinesPage />} />
-              <Route path="/baselines/:id" element={<BaselineDetailPage />} />
-              <Route path="/events" element={<EventsPage />} />
-              <Route path="/reports" element={<ReportsPage />} />
+              <Route path="/" element={<RequirePerm perm="hosts.read"><DashboardPage /></RequirePerm>} />
+              <Route path="/hosts" element={<RequirePerm perm="hosts.read"><HostsPage /></RequirePerm>} />
+              <Route path="/hosts/:id" element={<RequirePerm perm="hosts.read"><HostDetailPage /></RequirePerm>} />
+              <Route path="/matrix" element={<RequirePerm perm="matrix.read"><MatrixPage /></RequirePerm>} />
+              <Route path="/upload" element={<RequirePerm perm="upload.run"><UploadPage /></RequirePerm>} />
+              <Route path="/history" element={<RequirePerm perm="analyses.read"><HistoryPage /></RequirePerm>} />
+              <Route path="/analyses/:id" element={<RequirePerm perm="analyses.read"><AnalysisPage /></RequirePerm>} />
+              <Route path="/baselines" element={<RequirePerm perm="baselines.read"><BaselinesPage /></RequirePerm>} />
+              <Route path="/baselines/:id" element={<RequirePerm perm="baselines.read"><BaselineDetailPage /></RequirePerm>} />
+              <Route path="/events" element={<RequirePerm perm="catalog.read"><EventsPage /></RequirePerm>} />
+              <Route path="/reports" element={<RequirePerm perm="analyses.export"><ReportsPage /></RequirePerm>} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/admin/users"
+                element={
+                  <RequirePerm perm="org.members.read">
+                    <UsersPage />
+                  </RequirePerm>
+                }
+              />
+              <Route
+                path="/admin/roles"
+                element={
+                  <RequirePerm perm="roles.read">
+                    <RolesPage />
+                  </RequirePerm>
+                }
+              />
+              <Route
+                path="/admin/audit"
+                element={
+                  <RequirePerm perm="audit.read">
+                    <AuditPage />
+                  </RequirePerm>
+                }
+              />
+              <Route
+                path="/admin/settings"
+                element={
+                  <RequirePerm perm="settings.read">
+                    <SystemSettingsPage />
+                  </RequirePerm>
+                }
+              />
+              <Route
+                path="/admin/updates"
+                element={
+                  <RequirePerm perm="updates.check">
+                    <UpdatesPage />
+                  </RequirePerm>
+                }
+              />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Layout>

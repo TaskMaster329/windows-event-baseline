@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import AuthContext, get_auth_context, require_org_admin
+from app.api.deps import AuthContext, get_auth_context, require_permission
 from app.config import get_settings
 from app.database import get_db
 from app.domain import CATALOG_NOTICE, SEVERITIES
@@ -28,6 +28,7 @@ from app.models import (
     Organization,
     OrgMembership,
     UpdateHistory,
+    User,
 )
 from app.schemas import (
     CatalogCreate,
@@ -45,8 +46,11 @@ from app.services.auth import (
     authenticate_user,
     create_access_token,
     create_organization,
+    remove_org_member,
     serialize_user,
+    update_org_member,
 )
+from app.services.rbac import ALL_PERMISSIONS, roles_catalog
 from app.services.baselines import (
     add_requirement,
     compare_baseline_versions,
@@ -81,6 +85,12 @@ class OrgCreateBody(BaseModel):
 class MemberCreateBody(BaseModel):
     email: LoginEmail
     role: str = "analyst"
+    password: str | None = None
+
+
+class MemberUpdateBody(BaseModel):
+    role: str | None = None
+    is_active: bool | None = None
     password: str | None = None
 
 
@@ -145,7 +155,7 @@ def list_orgs(ctx: AuthContext = Depends(get_auth_context), db: Session = Depend
 @router.post("/orgs")
 def create_org(
     body: OrgCreateBody,
-    ctx: AuthContext = Depends(require_org_admin),
+    ctx: AuthContext = Depends(require_permission("org.create")),
     db: Session = Depends(get_db),
 ) -> dict:
     if ctx.user is None:
@@ -163,7 +173,7 @@ def create_org(
 def create_member(
     org_id: str,
     body: MemberCreateBody,
-    ctx: AuthContext = Depends(require_org_admin),
+    ctx: AuthContext = Depends(require_permission("org.members.write")),
     db: Session = Depends(get_db),
 ) -> dict:
     if ctx.organization_id != org_id and not (ctx.user and ctx.user.is_superadmin):
@@ -180,10 +190,10 @@ def create_member(
 @router.get("/orgs/{org_id}/members")
 def list_members(
     org_id: str,
-    ctx: AuthContext = Depends(require_org_admin),
+    ctx: AuthContext = Depends(require_permission("org.members.read")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    if ctx.organization_id != org_id and not (ctx.user and ctx.user.is_superadmin):
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
         raise HTTPException(403, "Нет доступа к организации")
     rows = db.scalars(
         select(OrgMembership)
@@ -196,14 +206,99 @@ def list_members(
             "email": item.user.email,
             "full_name": item.user.full_name,
             "role": item.role,
+            "is_active": item.user.is_active,
             "is_superadmin": item.user.is_superadmin,
         }
         for item in rows
     ]
 
 
+@router.patch("/orgs/{org_id}/members/{user_id}")
+def patch_member(
+    org_id: str,
+    user_id: str,
+    body: MemberUpdateBody,
+    ctx: AuthContext = Depends(require_permission("org.members.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        user = update_org_member(
+            db,
+            org_id,
+            user_id,
+            role=body.role,
+            is_active=body.is_active,
+            password=body.password,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.member_updated", entity_type="user", entity_id=user_id, details={"org": org_id})
+    db.commit()
+    membership = db.scalar(
+        select(OrgMembership).where(OrgMembership.organization_id == org_id, OrgMembership.user_id == user_id)
+    )
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "role": membership.role if membership else body.role,
+        "is_active": user.is_active,
+    }
+
+
+@router.delete("/orgs/{org_id}/members/{user_id}")
+def delete_member(
+    org_id: str,
+    user_id: str,
+    ctx: AuthContext = Depends(require_permission("org.members.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        remove_org_member(db, org_id, user_id)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.member_removed", entity_type="user", entity_id=user_id, details={"org": org_id})
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/rbac/roles")
+def get_roles_catalog(ctx: AuthContext = Depends(require_permission("roles.read"))) -> dict:
+    return {
+        "roles": roles_catalog(),
+        "permissions": list(ALL_PERMISSIONS),
+        "current_role": ctx.role,
+        "current_permissions": ctx.permissions,
+    }
+
+
+@router.get("/admin/users")
+def admin_list_users(
+    ctx: AuthContext = Depends(require_permission("users.manage")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = db.scalars(select(User).options(selectinload(User.memberships).selectinload(OrgMembership.organization))).all()
+    return [
+        {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "is_active": user.is_active,
+            "is_superadmin": user.is_superadmin,
+            "organizations": [
+                {"id": m.organization_id, "name": m.organization.name, "slug": m.organization.slug, "role": m.role}
+                for m in user.memberships
+            ],
+        }
+        for user in rows
+    ]
+
+
 @router.get("/dashboard")
-def dashboard(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict:
+def dashboard(ctx: AuthContext = Depends(require_permission("hosts.read")), db: Session = Depends(get_db)) -> dict:
     hosts = db.scalars(
         _host_query(ctx.organization_id).options(
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
@@ -249,7 +344,7 @@ def dashboard(ctx: AuthContext = Depends(get_auth_context), db: Session = Depend
 
 
 @router.get("/matrix")
-def org_matrix(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict:
+def org_matrix(ctx: AuthContext = Depends(require_permission("matrix.read")), db: Session = Depends(get_db)) -> dict:
     payload = build_org_matrix(db, ctx.organization_id)
     payload["organization"] = {
         "id": ctx.organization.id,
@@ -262,7 +357,7 @@ def org_matrix(ctx: AuthContext = Depends(get_auth_context), db: Session = Depen
 @router.get("/hosts")
 def list_hosts(
     q: str | None = None,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("hosts.read")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     hosts = db.scalars(
@@ -286,7 +381,7 @@ def list_hosts(
 @router.get("/hosts/{host_id}")
 def get_host(
     host_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("hosts.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     host = _get_org_host(
@@ -320,7 +415,7 @@ def get_host(
 def patch_host(
     host_id: str,
     body: HostUpdate,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("hosts.write")),
     db: Session = Depends(get_db),
 ) -> dict:
     host = _get_org_host(
@@ -347,6 +442,20 @@ def patch_host(
     return get_host(host_id, ctx, db)
 
 
+@router.delete("/hosts/{host_id}")
+def delete_host(
+    host_id: str,
+    ctx: AuthContext = Depends(require_permission("hosts.delete")),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = _get_org_host(db, ctx.organization_id, host_id)
+    hostname = host.hostname
+    db.delete(host)
+    write_audit(db, "host.deleted", entity_type="host", entity_id=host_id, details={"hostname": hostname})
+    db.commit()
+    return {"ok": True, "hostname": hostname}
+
+
 @router.post("/upload")
 async def upload_csv(
     hostname: str = Form(...),
@@ -355,7 +464,7 @@ async def upload_csv(
     file: UploadFile | None = File(None),
     os_version: str | None = Form(None),
     description: str | None = Form(None),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
 ) -> dict:
     """Upload one or more CSV period exports for a single host.
@@ -415,7 +524,7 @@ async def upload_csv(
 @router.get("/analyses")
 def list_analyses(
     host_id: str | None = None,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     stmt = (
@@ -447,7 +556,7 @@ def _get_org_run(db: Session, organization_id: str, run_id: str, *options) -> An
 @router.get("/analyses/{run_id}")
 def get_analysis(
     run_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     run = _get_org_run(
@@ -508,7 +617,7 @@ def get_analysis(
 def get_diff(
     run_id: str,
     base_run_id: str | None = None,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     run = _get_org_run(db, ctx.organization_id, run_id, selectinload(AnalysisRun.snapshot))
@@ -544,7 +653,7 @@ def get_diff(
 def export_analysis(
     run_id: str,
     fmt: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("analyses.export")),
     db: Session = Depends(get_db),
 ) -> Response:
     if fmt not in EXPORTERS:
@@ -562,7 +671,7 @@ def export_analysis(
 
 
 @router.get("/baselines")
-def list_baselines(db: Session = Depends(get_db)) -> list[dict]:
+def list_baselines(ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> list[dict]:
     profiles = db.scalars(select(BaselineProfile).options(selectinload(BaselineProfile.requirements))).all()
     result = []
     for profile in profiles:
@@ -587,7 +696,7 @@ def list_baselines(db: Session = Depends(get_db)) -> list[dict]:
 
 
 @router.post("/baselines")
-def create_baseline(body: ProfileCreate, db: Session = Depends(get_db)) -> dict:
+def create_baseline(body: ProfileCreate, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         profile = create_profile(db, body.code, body.name, body.description)
     except ValueError as exc:
@@ -596,7 +705,7 @@ def create_baseline(body: ProfileCreate, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/baselines/{profile_id}")
-def get_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
+def get_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> dict:
     profile = db.scalar(
         select(BaselineProfile)
         .where(BaselineProfile.id == profile_id)
@@ -650,16 +759,16 @@ def get_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.patch("/baselines/{profile_id}")
-def patch_baseline(profile_id: str, body: ProfileUpdate, db: Session = Depends(get_db)) -> dict:
+def patch_baseline(profile_id: str, body: ProfileUpdate, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         update_profile(db, profile_id, body.name, body.description)
     except ValueError as exc:
         raise _err(exc) from exc
-    return get_baseline(profile_id, db)
+    return get_baseline(profile_id, ctx, db)
 
 
 @router.delete("/baselines/{profile_id}")
-def remove_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
+def remove_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         delete_profile(db, profile_id)
     except ValueError as exc:
@@ -668,7 +777,7 @@ def remove_baseline(profile_id: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.post("/baselines/{profile_id}/requirements")
-def create_requirement(profile_id: str, body: RequirementIn, db: Session = Depends(get_db)) -> dict:
+def create_requirement(profile_id: str, body: RequirementIn, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         req = add_requirement(db, profile_id, body.model_dump())
     except ValueError as exc:
@@ -677,7 +786,7 @@ def create_requirement(profile_id: str, body: RequirementIn, db: Session = Depen
 
 
 @router.patch("/requirements/{requirement_id}")
-def patch_requirement(requirement_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
+def patch_requirement(requirement_id: str, body: dict[str, Any], ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         req = update_requirement(db, requirement_id, body)
     except ValueError as exc:
@@ -686,7 +795,7 @@ def patch_requirement(requirement_id: str, body: dict[str, Any], db: Session = D
 
 
 @router.delete("/requirements/{requirement_id}")
-def remove_requirement(requirement_id: str, db: Session = Depends(get_db)) -> dict:
+def remove_requirement(requirement_id: str, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     try:
         delete_requirement(db, requirement_id)
     except ValueError as exc:
@@ -695,7 +804,7 @@ def remove_requirement(requirement_id: str, db: Session = Depends(get_db)) -> di
 
 
 @router.get("/baselines/{profile_id}/export")
-def baseline_export(profile_id: str, db: Session = Depends(get_db)) -> Response:
+def baseline_export(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> Response:
     try:
         payload = export_profile(db, profile_id)
     except ValueError as exc:
@@ -705,7 +814,7 @@ def baseline_export(profile_id: str, db: Session = Depends(get_db)) -> Response:
 
 
 @router.post("/baselines/import")
-async def baseline_import(file: UploadFile = File(...), replace: bool = Form(False), db: Session = Depends(get_db)) -> dict:
+async def baseline_import(file: UploadFile = File(...), replace: bool = Form(False), ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
     payload = json.loads((await file.read()).decode("utf-8"))
     try:
         profile = import_profile(db, payload, replace=replace)
@@ -715,7 +824,7 @@ async def baseline_import(file: UploadFile = File(...), replace: bool = Form(Fal
 
 
 @router.get("/baselines/{profile_id}/versions/diff")
-def baseline_version_diff(profile_id: str, left: int = Query(...), right: int = Query(...), db: Session = Depends(get_db)) -> dict:
+def baseline_version_diff(profile_id: str, left: int = Query(...), right: int = Query(...), ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> dict:
     try:
         return compare_baseline_versions(db, profile_id, left, right)
     except ValueError as exc:
@@ -727,6 +836,7 @@ def list_events(
     q: str | None = None,
     category: str | None = None,
     mitre: str | None = None,
+    ctx: AuthContext = Depends(require_permission("catalog.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     rows = db.scalars(select(EventCatalog).order_by(EventCatalog.event_id, EventCatalog.channel)).all()
@@ -771,7 +881,7 @@ def list_events(
 
 
 @router.get("/events/{event_id}")
-def get_event(event_id: str, db: Session = Depends(get_db)) -> dict:
+def get_event(event_id: str, ctx: AuthContext = Depends(require_permission("catalog.read")), db: Session = Depends(get_db)) -> dict:
     row = db.get(EventCatalog, event_id)
     if row is None:
         raise HTTPException(404, "Событие не найдено")
@@ -807,7 +917,7 @@ def get_event(event_id: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.post("/events")
-def create_event(body: CatalogCreate, db: Session = Depends(get_db)) -> dict:
+def create_event(body: CatalogCreate, ctx: AuthContext = Depends(require_permission("catalog.write")), db: Session = Depends(get_db)) -> dict:
     if body.default_severity not in SEVERITIES:
         raise HTTPException(400, "Некорректная критичность")
     exists = db.scalar(
@@ -828,7 +938,7 @@ def create_event(body: CatalogCreate, db: Session = Depends(get_db)) -> dict:
 
 
 @router.patch("/events/{event_id}")
-def patch_event(event_id: str, body: CatalogUpdate, db: Session = Depends(get_db)) -> dict:
+def patch_event(event_id: str, body: CatalogUpdate, ctx: AuthContext = Depends(require_permission("catalog.write")), db: Session = Depends(get_db)) -> dict:
     row = db.get(EventCatalog, event_id)
     if row is None:
         raise HTTPException(404, "Событие не найдено")
@@ -836,11 +946,11 @@ def patch_event(event_id: str, body: CatalogUpdate, db: Session = Depends(get_db
         setattr(row, key, value)
     write_audit(db, "catalog.updated", entity_type="event_catalog", entity_id=row.id)
     db.commit()
-    return get_event(event_id, db)
+    return get_event(event_id, ctx, db)
 
 
 @router.get("/mitre")
-def list_mitre(db: Session = Depends(get_db)) -> list[dict]:
+def list_mitre(ctx: AuthContext = Depends(require_permission('catalog.read')), db: Session = Depends(get_db)) -> list[dict]:
     techniques = db.scalars(select(MitreTechnique).order_by(MitreTechnique.technique_id)).all()
     events = db.scalars(select(EventCatalog)).all()
     by_tech: dict[str, list[dict]] = {}
@@ -866,7 +976,7 @@ def list_mitre(db: Session = Depends(get_db)) -> list[dict]:
 
 @router.get("/settings")
 def settings_view(
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("settings.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     settings = get_settings()
@@ -889,6 +999,7 @@ def settings_view(
             "slug": ctx.organization.slug,
         },
         "role": ctx.role,
+        "permissions": ctx.permissions,
         "user": serialize_user(ctx.user) if ctx.user else None,
     }
 
@@ -920,7 +1031,7 @@ def _read_update_progress() -> dict | None:
 
 
 @router.get("/settings/updates")
-def updates_status(db: Session = Depends(get_db)) -> dict:
+def updates_status(ctx: AuthContext = Depends(require_permission('updates.check')), db: Session = Depends(get_db)) -> dict:
     settings = get_settings()
     try:
         payload = check_update(settings.github_repo, settings.app_version, settings.github_token)
@@ -953,10 +1064,10 @@ def updates_status(db: Session = Depends(get_db)) -> dict:
 
 
 @router.post("/settings/updates/check")
-def updates_check(db: Session = Depends(get_db)) -> dict:
+def updates_check(ctx: AuthContext = Depends(require_permission('updates.check')), db: Session = Depends(get_db)) -> dict:
     write_audit(db, "update.checked", entity_type="application")
     db.commit()
-    return updates_status(db)
+    return updates_status(ctx, db)
 
 
 def _request_host_update(*, db: Session, hard: bool = False, to_version: str | None = None) -> dict:
@@ -1049,7 +1160,7 @@ def _request_host_update(*, db: Session, hard: bool = False, to_version: str | N
 
 
 @router.post("/settings/updates/apply")
-def updates_apply(db: Session = Depends(get_db)) -> dict:
+def updates_apply(ctx: AuthContext = Depends(require_permission('updates.apply')), db: Session = Depends(get_db)) -> dict:
     """Request a host-side update (systemd path unit → scripts/apply-update.sh).
 
     The API never talks to the Docker socket. It only writes data/update.requested.
@@ -1060,6 +1171,7 @@ def updates_apply(db: Session = Depends(get_db)) -> dict:
 @router.post("/settings/updates/apply-hard")
 def updates_apply_hard(
     to_version: str | None = Query(None, description="Optional tag, e.g. 1.1.6 or v1.1.6"),
+    ctx: AuthContext = Depends(require_permission("updates.apply")),
     db: Session = Depends(get_db),
 ) -> dict:
     """Force host update even if versions match or a previous apply failed.
@@ -1071,7 +1183,7 @@ def updates_apply_hard(
 
 
 @router.get("/audit")
-def audit_log(db: Session = Depends(get_db)) -> list[dict]:
+def audit_log(ctx: AuthContext = Depends(require_permission('audit.read')), db: Session = Depends(get_db)) -> list[dict]:
     rows = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(100)).all()
     return [
         {

@@ -1,7 +1,32 @@
-import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 const TOKEN_KEY = "weba-token";
 const ORG_KEY = "weba-org-id";
+
+/** Mirrors backend ALL_PERMISSIONS — used when auth_mode is none */
+const FULL_PERMISSIONS = [
+  "hosts.read",
+  "hosts.write",
+  "hosts.delete",
+  "upload.run",
+  "analyses.read",
+  "analyses.export",
+  "matrix.read",
+  "baselines.read",
+  "baselines.write",
+  "catalog.read",
+  "catalog.write",
+  "org.members.read",
+  "org.members.write",
+  "org.create",
+  "settings.read",
+  "settings.write",
+  "updates.check",
+  "updates.apply",
+  "audit.read",
+  "users.manage",
+  "roles.read",
+];
 
 type Org = { id: string; name: string; slug: string; role?: string };
 type User = {
@@ -17,8 +42,11 @@ type AuthState = {
   orgId: string | null;
   user: User | null;
   organizations: Org[];
+  role: string | null;
+  permissions: string[];
   authMode: string;
   ready: boolean;
+  can: (perm: string) => boolean;
   setSession: (token: string, user: User, orgId?: string) => void;
   setOrgId: (orgId: string) => void;
   logout: () => void;
@@ -53,6 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [orgId, setOrgIdState] = useState<string | null>(() => localStorage.getItem(ORG_KEY));
   const [user, setUser] = useState<User | null>(null);
   const [organizations, setOrganizations] = useState<Org[]>([]);
+  const [role, setRole] = useState<string | null>(null);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [authMode, setAuthMode] = useState("local");
   const [ready, setReady] = useState(false);
 
@@ -79,6 +109,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(null);
     setUser(null);
     setOrganizations([]);
+    setRole(null);
+    setPermissions([]);
   };
 
   const refreshMe = async () => {
@@ -90,16 +122,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setOrganizations(orgs);
       if (!orgId && orgs[0]?.id) setOrgId(orgs[0].id);
       setUser(null);
+      setRole("owner");
+      setPermissions(FULL_PERMISSIONS);
       setReady(true);
       return;
     }
     if (!token) {
+      setRole(null);
+      setPermissions([]);
       setReady(true);
       return;
     }
     try {
-      const me = await rawApi<any>("/auth/me", undefined, token, orgId);
+      const me = await rawApi<{
+        user: User;
+        organization?: Org;
+        role?: string;
+        permissions?: string[];
+      }>("/auth/me", undefined, token, orgId);
       setUser(me.user);
+      setRole(me.role ?? null);
+      setPermissions(me.permissions ?? []);
       const orgs = me.user?.organizations || (await rawApi<Org[]>("/orgs", undefined, token, orgId));
       setOrganizations(orgs);
       if (!orgId && (me.organization?.id || orgs[0]?.id)) {
@@ -112,6 +155,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const can = useCallback(
+    (perm: string) => {
+      if (authMode === "none") return true;
+      return permissions.includes(perm);
+    },
+    [authMode, permissions]
+  );
+
   useEffect(() => {
     refreshMe().catch(() => setReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,14 +174,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       orgId,
       user,
       organizations,
+      role,
+      permissions,
       authMode,
       ready,
+      can,
       setSession,
       setOrgId,
       logout,
       refreshMe,
     }),
-    [token, orgId, user, organizations, authMode, ready]
+    [token, orgId, user, organizations, role, permissions, authMode, ready, can]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

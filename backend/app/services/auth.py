@@ -195,6 +195,8 @@ def add_org_member(db: Session, organization_id: str, email: str, role: str, pas
     if user is None:
         if not password:
             raise ValueError("Для нового пользователя нужен пароль.")
+        if len(password) < 8:
+            raise ValueError("Пароль не короче 8 символов.")
         user = User(
             email=email,
             full_name=email.split("@")[0],
@@ -215,3 +217,55 @@ def add_org_member(db: Session, organization_id: str, email: str, role: str, pas
     else:
         membership.role = role
     return user
+
+
+def update_org_member(
+    db: Session,
+    organization_id: str,
+    user_id: str,
+    *,
+    role: str | None = None,
+    is_active: bool | None = None,
+    password: str | None = None,
+) -> User:
+    membership = db.scalar(
+        select(OrgMembership)
+        .where(OrgMembership.organization_id == organization_id, OrgMembership.user_id == user_id)
+        .options(selectinload(OrgMembership.user))
+    )
+    if membership is None:
+        raise ValueError("Участник не найден в организации.")
+    user = membership.user
+    if role is not None:
+        if role not in {"owner", "admin", "analyst"}:
+            raise ValueError("Роль должна быть owner, admin или analyst.")
+        membership.role = role
+    if is_active is not None:
+        if user.is_superadmin and not is_active:
+            raise ValueError("Нельзя деактивировать superadmin.")
+        user.is_active = is_active
+    if password:
+        if len(password) < 8:
+            raise ValueError("Пароль не короче 8 символов.")
+        user.password_hash = hash_password(password)
+    return user
+
+
+def remove_org_member(db: Session, organization_id: str, user_id: str) -> None:
+    membership = db.scalar(
+        select(OrgMembership)
+        .where(OrgMembership.organization_id == organization_id, OrgMembership.user_id == user_id)
+        .options(selectinload(OrgMembership.user))
+    )
+    if membership is None:
+        raise ValueError("Участник не найден в организации.")
+    if membership.user.is_superadmin and membership.role == "owner":
+        owners = db.scalars(
+            select(OrgMembership).where(
+                OrgMembership.organization_id == organization_id,
+                OrgMembership.role == "owner",
+            )
+        ).all()
+        if len(list(owners)) <= 1:
+            raise ValueError("Нельзя удалить последнего owner.")
+    db.delete(membership)
