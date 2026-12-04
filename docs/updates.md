@@ -4,7 +4,7 @@
 
 ## Как обновить с кнопки
 
-1. В GitHub должен быть **Release** с тегом новее текущего `APP_VERSION` (например `v1.1.0`).
+1. В GitHub должен быть **Release** с тегом новее текущего `APP_VERSION` (например `v1.1.1`).
 2. Откройте UI → **Настройки**.
 3. Нажмите **«Проверить обновления»** — увидите новую версию и Release Notes.
 4. Нажмите **«Обновить»** — хост сам сделает backup, checkout тега, rebuild и restart.
@@ -12,7 +12,82 @@
 
 Автоустановка не выполняется.
 
-## Проверка
+Лог: `/opt/weba/data/update.log`
+
+---
+
+## Ручное обновление
+
+Если кнопка недоступна, упал `update.log`, или нужно принудительно поставить конкретный тег.
+
+### Вариант A — скрипт (рекомендуется)
+
+На сервере:
+
+```bash
+# последний стабильный релиз
+sudo /opt/weba/scripts/manual-update.sh
+
+# конкретная версия
+sudo /opt/weba/scripts/manual-update.sh v1.1.1
+```
+
+Скрипт:
+
+1. делает `pg_dump` в `/opt/weba/backups/`
+2. `git fetch --tags` + `checkout` тега
+3. сбрасывает локальные правки tracked-файлов (не трогает `data/`, `backups/`, `deploy/.env`)
+4. пишет `APP_VERSION` в `deploy/.env`
+5. `docker compose build` + `systemctl restart weba`
+6. проверяет `/api/health`
+
+### Вариант B — команды вручную
+
+```bash
+cd /opt/weba
+
+# 1) backup
+mkdir -p backups
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+cd deploy
+docker compose --env-file .env exec -T postgres \
+  pg_dump -U weba weba > "../backups/manual_pg_${stamp}.sql"
+cd ..
+
+# 2) взять нужный релиз
+git fetch --tags --force origin
+git reset --hard
+git checkout v1.1.1
+
+# 3) версия в env
+sed -i 's/^APP_VERSION=.*/APP_VERSION=1.1.1/' deploy/.env
+
+# 4) сборка и restart
+./scripts/systemd-exec.sh build
+systemctl restart weba
+
+# 5) проверка
+curl -fsS http://127.0.0.1:8080/api/health
+systemctl status weba --no-pager
+```
+
+Список релизов: https://github.com/TaskMaster329/windows-event-baseline/releases
+
+### Если checkout ругается на local changes
+
+```bash
+cd /opt/weba
+git fetch --tags --force origin
+git reset --hard
+git clean -fd -e data -e backups -e deploy/.env -e configs/backend.env
+git checkout v1.1.1
+```
+
+`deploy/.env`, `configs/backend.env`, `data/` и `backups/` не удаляются.
+
+---
+
+## Проверка (кнопка)
 
 Settings → «Проверить обновления»:
 
@@ -21,9 +96,7 @@ Settings → «Проверить обновления»:
 3. Сравнение SemVer с `APP_VERSION`
 4. Показ Release Notes
 
-## Применение
-
-Кнопка «Обновить»:
+## Применение (кнопка)
 
 1. API пишет `data/update.requested` и `data/update.progress`
 2. systemd unit `weba-update.path` замечает файл
@@ -36,14 +109,13 @@ Settings → «Проверить обновления»:
    - healthcheck `http://127.0.0.1:$WEBA_PORT/api/health`
 4. При ошибке — restore dump и попытка отката
 
-Лог: `/opt/weba/data/update.log`
-
 ## Управление сервисом
 
 ```bash
 systemctl status weba
 systemctl restart weba
 journalctl -u weba -u weba-update -f
+tail -f /opt/weba/data/update.log
 ```
 
 ## Ручной откат
@@ -56,9 +128,7 @@ docker compose --env-file .env exec -T postgres \
 docker compose --env-file .env exec -T postgres \
   psql -U weba -d weba < /opt/weba/backups/pg_YYYYMMDDTHHMMSSZ.sql
 
-# при необходимости откатить git
+# откатить код на предыдущий тег
 cd /opt/weba
-git checkout <previous-commit>
-./scripts/systemd-exec.sh build
-systemctl restart weba
+sudo ./scripts/manual-update.sh v1.1.0
 ```

@@ -78,6 +78,10 @@ export default function SettingsPage() {
       </div>
       <div className="panel space-y-3 p-4">
         <h2 className="font-medium">Update Management</h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Кнопка ниже — штатный путь. Если apply упал:{" "}
+          <span className="font-mono">sudo /opt/weba/scripts/manual-update.sh</span>
+        </p>
         <div className="text-sm">
           Текущая версия: <span className="font-mono">{updates?.current_version}</span>
         </div>
