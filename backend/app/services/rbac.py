@@ -17,6 +17,8 @@ ALL_PERMISSIONS: tuple[str, ...] = (
     "baselines.write",
     "catalog.read",
     "catalog.write",
+    "org.read",
+    "org.write",
     "org.members.read",
     "org.members.write",
     "org.create",
@@ -40,6 +42,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "matrix.read",
             "baselines.read",
             "catalog.read",
+            "org.read",
             "settings.read",
             "roles.read",
         }
@@ -57,6 +60,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "baselines.write",
             "catalog.read",
             "catalog.write",
+            "org.read",
+            "org.write",
             "org.members.read",
             "org.members.write",
             "settings.read",
@@ -90,7 +95,7 @@ def roles_catalog() -> list[dict]:
             "permissions": sorted(perms),
             "description": {
                 "analyst": "Загрузка CSV, просмотр хостов и анализов. Без админ-разделов.",
-                "admin": "Управление хостами, baseline/каталогом, участниками и обновлениями.",
+                "admin": "Управление хостами, организацией, baseline/каталогом, участниками и обновлениями.",
                 "owner": "Полный доступ в организации, включая создание org и аудит.",
             }.get(role, ""),
         }

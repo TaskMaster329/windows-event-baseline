@@ -15,6 +15,7 @@ import SettingsPage from "./pages/SettingsPage";
 import LoginPage from "./pages/LoginPage";
 import MatrixPage from "./pages/MatrixPage";
 import UsersPage from "./pages/admin/UsersPage";
+import OrganizationsPage from "./pages/admin/OrganizationsPage";
 import RolesPage from "./pages/admin/RolesPage";
 import AuditPage from "./pages/admin/AuditPage";
 import UpdatesPage from "./pages/admin/UpdatesPage";
@@ -56,6 +57,14 @@ export default function App() {
               <Route path="/events" element={<RequirePerm perm="catalog.read"><EventsPage /></RequirePerm>} />
               <Route path="/reports" element={<RequirePerm perm="analyses.export"><ReportsPage /></RequirePerm>} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/admin/organizations"
+                element={
+                  <RequirePerm perm="org.read">
+                    <OrganizationsPage />
+                  </RequirePerm>
+                }
+              />
               <Route
                 path="/admin/users"
                 element={

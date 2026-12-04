@@ -30,6 +30,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Администрирование",
     items: [
+      { to: "/admin/organizations", label: "Организации", perm: "org.read" },
       { to: "/admin/users", label: "Пользователи", perm: "org.members.read" },
       { to: "/admin/roles", label: "Роли", perm: "roles.read" },
       { to: "/admin/audit", label: "Аудит", perm: "audit.read" },
@@ -50,6 +51,7 @@ const BREADCRUMB_LABELS: Record<string, string> = {
   events: "Каталог событий",
   analyses: "Анализ",
   admin: "Администрирование",
+  organizations: "Организации",
   users: "Пользователи",
   roles: "Роли",
   audit: "Аудит",

@@ -50,6 +50,15 @@ from app.services.auth import (
     serialize_user,
     update_org_member,
 )
+from app.services.organizations import (
+    deactivate_organization,
+    delete_organization,
+    get_organization,
+    list_organizations_for_user,
+    organization_stats,
+    serialize_organization,
+    update_organization,
+)
 from app.services.rbac import ALL_PERMISSIONS, roles_catalog
 from app.services.baselines import (
     add_requirement,
@@ -80,6 +89,14 @@ class LoginBody(BaseModel):
 class OrgCreateBody(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     slug: str = Field(min_length=2, max_length=64)
+    description: str = ""
+
+
+class OrgUpdateBody(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=255)
+    slug: str | None = Field(default=None, min_length=2, max_length=64)
+    description: str | None = None
+    is_active: bool | None = None
 
 
 class MemberCreateBody(BaseModel):
@@ -143,13 +160,17 @@ def auth_me(ctx: AuthContext = Depends(get_auth_context)) -> dict:
 
 
 @router.get("/orgs")
-def list_orgs(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[dict]:
-    if ctx.user and ctx.user.is_superadmin:
-        orgs = db.scalars(select(Organization).order_by(Organization.name)).all()
-        return [{"id": item.id, "name": item.name, "slug": item.slug, "role": "owner"} for item in orgs]
-    if ctx.user:
-        return serialize_user(ctx.user)["organizations"]
-    return [{"id": ctx.organization.id, "name": ctx.organization.name, "slug": ctx.organization.slug, "role": ctx.role}]
+def list_orgs(
+    include_inactive: bool = Query(False),
+    ctx: AuthContext = Depends(require_permission("org.read")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return list_organizations_for_user(
+        db,
+        ctx.user,
+        is_superadmin=ctx.is_superadmin,
+        include_inactive=include_inactive or ctx.is_superadmin,
+    )
 
 
 @router.post("/orgs")
@@ -161,12 +182,91 @@ def create_org(
     if ctx.user is None:
         raise HTTPException(401, "Требуется вход")
     try:
-        org = create_organization(db, body.name, body.slug, ctx.user)
+        org = create_organization(db, body.name, body.slug, ctx.user, description=body.description)
     except ValueError as exc:
         raise _err(exc) from exc
     write_audit(db, "org.created", entity_type="organization", entity_id=org.id, details={"slug": org.slug})
     db.commit()
-    return {"id": org.id, "name": org.name, "slug": org.slug, "role": "owner"}
+    return serialize_organization(org, role="owner", stats=organization_stats(db, org.id))
+
+
+@router.get("/orgs/{org_id}")
+def get_org(
+    org_id: str,
+    ctx: AuthContext = Depends(require_permission("org.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        org = get_organization(db, org_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    role = ctx.role if ctx.organization_id == org_id else ("owner" if ctx.is_superadmin else None)
+    return serialize_organization(org, role=role, stats=organization_stats(db, org.id))
+
+
+@router.patch("/orgs/{org_id}")
+def patch_org(
+    org_id: str,
+    body: OrgUpdateBody,
+    ctx: AuthContext = Depends(require_permission("org.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        org = update_organization(
+            db,
+            org_id,
+            name=body.name,
+            slug=body.slug,
+            description=body.description,
+            is_active=body.is_active,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.updated", entity_type="organization", entity_id=org.id)
+    db.commit()
+    return serialize_organization(org, role=ctx.role, stats=organization_stats(db, org.id))
+
+
+@router.post("/orgs/{org_id}/deactivate")
+def deactivate_org(
+    org_id: str,
+    force: bool = Query(False),
+    ctx: AuthContext = Depends(require_permission("org.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        org = deactivate_organization(db, org_id, force=force)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.deactivated", entity_type="organization", entity_id=org.id, details={"force": force})
+    db.commit()
+    return serialize_organization(org, stats=organization_stats(db, org.id))
+
+
+@router.delete("/orgs/{org_id}")
+def remove_org(
+    org_id: str,
+    force: bool = Query(False),
+    ctx: AuthContext = Depends(require_permission("org.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not ctx.is_superadmin and ctx.role != "owner":
+        raise HTTPException(403, "Удаление организации доступно owner/superadmin")
+    if ctx.organization_id != org_id and not ctx.is_superadmin:
+        raise HTTPException(403, "Нет доступа к организации")
+    try:
+        payload = delete_organization(db, org_id, force=force)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "org.deleted", entity_type="organization", entity_id=org_id, details=payload)
+    db.commit()
+    return {"ok": True, **payload}
 
 
 @router.post("/orgs/{org_id}/members")
