@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, scoreLabel, statusClass } from "../api";
+import OacButton from "../components/OacButton";
 
 export default function HistoryPage() {
   const [runs, setRuns] = useState<any[]>([]);
@@ -12,9 +13,12 @@ export default function HistoryPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">История анализов</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Каждая загрузка CSV сохраняется как неизменяемая версия.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">История анализов</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">Каждая загрузка CSV сохраняется как неизменяемая версия.</p>
+        </div>
+        <OacButton />
       </div>
       {error && <div className="text-red-600">{error}</div>}
       <div className="panel overflow-x-auto">

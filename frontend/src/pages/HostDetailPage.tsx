@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, scoreLabel, severityClass, statusClass } from "../api";
+import OacButton from "../components/OacButton";
 
 const TABS = [
   { id: "overview", label: "Обзор" },
@@ -66,9 +67,12 @@ export default function HostDetailPage() {
             Score {scoreLabel(host.last_score)} · Critical {host.last_critical_missing} · High {host.last_high_missing}
           </p>
         </div>
-        <Link className="btn-primary" to={`/upload?host=${host.id}`}>
-          Загрузить CSV
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <OacButton to={`/oac?host=${host.id}`} />
+          <Link className="btn-primary" to={`/upload?host=${host.id}`}>
+            Загрузить CSV
+          </Link>
+        </div>
       </div>
 
       <div className="tabs">

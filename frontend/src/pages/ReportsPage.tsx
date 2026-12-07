@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, downloadUrl, scoreLabel } from "../api";
+import OacButton from "../components/OacButton";
 
 export default function ReportsPage() {
   const [runs, setRuns] = useState<any[]>([]);
@@ -18,9 +19,12 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Отчёты</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Экспорт HTML, PDF, CSV, JSON и XLSX по выбранной версии анализа.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Отчёты</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">Экспорт HTML, PDF, CSV, JSON и XLSX по выбранной версии анализа.</p>
+        </div>
+        <OacButton to={selected ? `/oac?run=${selected}` : "/oac"} />
       </div>
       {error && <div className="text-red-600">{error}</div>}
       <div className="panel space-y-4 p-4">

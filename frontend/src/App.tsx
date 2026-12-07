@@ -14,6 +14,7 @@ import ReportsPage from "./pages/ReportsPage";
 import SettingsPage from "./pages/SettingsPage";
 import LoginPage from "./pages/LoginPage";
 import MatrixPage from "./pages/MatrixPage";
+import OacCompliancePage from "./pages/OacCompliancePage";
 import UsersPage from "./pages/admin/UsersPage";
 import OrganizationsPage from "./pages/admin/OrganizationsPage";
 import RolesPage from "./pages/admin/RolesPage";
@@ -53,6 +54,7 @@ export default function App() {
               <Route path="/hosts" element={<RequirePerm perm="hosts.read"><HostsPage /></RequirePerm>} />
               <Route path="/hosts/:id" element={<RequirePerm perm="hosts.read"><HostDetailPage /></RequirePerm>} />
               <Route path="/matrix" element={<RequirePerm perm="matrix.read"><MatrixPage /></RequirePerm>} />
+              <Route path="/oac" element={<RequirePerm perm="analyses.read"><OacCompliancePage /></RequirePerm>} />
               <Route path="/upload" element={<RequirePerm perm="upload.run"><UploadPage /></RequirePerm>} />
               <Route path="/history" element={<RequirePerm perm="analyses.read"><HistoryPage /></RequirePerm>} />
               <Route path="/analyses/:id" element={<RequirePerm perm="analyses.read"><AnalysisPage /></RequirePerm>} />

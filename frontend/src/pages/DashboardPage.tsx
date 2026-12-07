@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, scoreLabel, statusClass } from "../api";
+import OacButton from "../components/OacButton";
 
 export default function DashboardPage() {
   const [data, setData] = useState<any>(null);
@@ -54,9 +55,12 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="page-title">Dashboard</h1>
-        <p className="page-subtitle">Обзор полноты сбора Windows Event Logs по хостам.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="page-title">Dashboard</h1>
+          <p className="page-subtitle">Обзор полноты сбора Windows Event Logs по хостам.</p>
+        </div>
+        <OacButton className="btn-primary" />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (

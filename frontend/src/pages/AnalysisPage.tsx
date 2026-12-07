@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, downloadUrl, scoreLabel, severityClass, statusClass } from "../api";
 import { useAuth } from "../auth";
+import OacButton from "../components/OacButton";
 
 const TABS = [
   { id: "overview", label: "Обзор" },
@@ -9,6 +10,7 @@ const TABS = [
   { id: "diff", label: "Diff" },
   { id: "recommendations", label: "Рекомендации" },
   { id: "export", label: "Экспорт" },
+  { id: "oac", label: "Приказы ОАЦ" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -65,9 +67,12 @@ export default function AnalysisPage() {
             {run.file_count > 1 ? ` · файлов: ${run.file_count}` : ""}
           </p>
         </div>
-        <Link className="btn-ghost" to={`/hosts/${run.host_id}`}>
-          К хосту
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <OacButton to={`/oac?run=${run.id}`} className="btn-primary" />
+          <Link className="btn-ghost" to={`/hosts/${run.host_id}`}>
+            К хосту
+          </Link>
+        </div>
       </div>
 
       <div className="tabs">
@@ -265,6 +270,16 @@ export default function AnalysisPage() {
           ) : (
             <p className="text-sm text-ink-600">Нет права analyses.export</p>
           )}
+        </div>
+      )}
+
+      {tab === "oac" && (
+        <div className="panel space-y-3 p-4 text-sm">
+          <p>
+            Оценка покрытия Приказов ОАЦ №130 / №98 (§3.1 ОС) по Event ID этой версии анализа. База данных не
+            изменяется.
+          </p>
+          <OacButton to={`/oac?run=${run.id}`} className="btn-primary" />
         </div>
       )}
     </div>

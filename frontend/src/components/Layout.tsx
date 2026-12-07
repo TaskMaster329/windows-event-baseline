@@ -15,6 +15,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: "/hosts", label: "Хосты", perm: "hosts.read" },
       { to: "/matrix", label: "Сводный режим", perm: "matrix.read" },
+      { to: "/oac", label: "Приказы ОАЦ", perm: "analyses.read" },
       { to: "/upload", label: "Загрузка CSV", perm: "upload.run" },
       { to: "/history", label: "История анализов", perm: "analyses.read" },
       { to: "/reports", label: "Отчёты", perm: "analyses.export" },
@@ -44,6 +45,7 @@ const BREADCRUMB_LABELS: Record<string, string> = {
   "": "Dashboard",
   hosts: "Хосты",
   matrix: "Сводный режим",
+  oac: "Приказы ОАЦ",
   upload: "Загрузка CSV",
   history: "История анализов",
   reports: "Отчёты",

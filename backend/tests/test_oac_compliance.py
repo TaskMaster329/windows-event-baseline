@@ -1,0 +1,27 @@
+from app.services.oac_compliance import evaluate_detected, oac_catalog
+
+
+def test_oac_catalog_has_sources_and_categories():
+    catalog = oac_catalog()
+    assert catalog["clause"] == "3.1"
+    assert len(catalog["sources"]) >= 2
+    assert len(catalog["categories"]) >= 10
+    assert {s["id"] for s in catalog["sources"]} >= {"130", "98"}
+
+
+def test_evaluate_detected_all_gap_when_empty():
+    result = evaluate_detected([])
+    assert result["covered_count"] == 0
+    assert result["gap_count"] == result["category_count"]
+    assert result["score"] == 0.0
+
+
+def test_evaluate_detected_covers_auth_category():
+    result = evaluate_detected([4624, 4625, 4672, 4720])
+    by_id = {c["id"]: c for c in result["categories"]}
+    assert by_id["os.authentication"]["status"] == "covered"
+    assert by_id["os.privileged"]["status"] == "covered"
+    assert by_id["os.account_mgmt"]["status"] == "covered"
+    assert by_id["os.dns"]["status"] == "gap"
+    assert result["covered_count"] >= 3
+    assert 0 < result["score"] < 100

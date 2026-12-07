@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import OacButton from "../components/OacButton";
 
 export default function BaselinesPage() {
   const [items, setItems] = useState<any[]>([]);
@@ -43,9 +44,12 @@ export default function BaselinesPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Baseline Profiles</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Изменения версионируются и не переписывают прошлые анализы.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Baseline Profiles</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">Изменения версионируются и не переписывают прошлые анализы.</p>
+        </div>
+        <OacButton />
       </div>
       {error && <div className="text-red-600">{error}</div>}
       <form className="panel grid gap-3 p-4 md:grid-cols-4" onSubmit={create}>

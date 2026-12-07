@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, scoreLabel, statusClass } from "../api";
 import { useAuth } from "../auth";
+import OacButton from "../components/OacButton";
 
 export default function HostsPage() {
   const { can } = useAuth();
@@ -42,6 +43,7 @@ export default function HostsPage() {
           <p className="page-subtitle">Повторная загрузка CSV создаёт новую версию анализа, а не новый хост.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <OacButton />
           {can("upload.run") && (
             <Link className="btn-primary" to="/upload">
               Загрузить CSV

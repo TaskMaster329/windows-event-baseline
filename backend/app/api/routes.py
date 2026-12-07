@@ -79,6 +79,7 @@ from app.services.diffing import compare_snapshots
 from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
+from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
 from app.services.storage import storage_stats
 from app.services.update_plan import validate_tag
 
@@ -599,6 +600,73 @@ def org_matrix(ctx: AuthContext = Depends(require_permission("matrix.read")), db
         "slug": ctx.organization.slug,
     }
     return payload
+
+
+@router.get("/oac/catalog")
+def oac_requirements_catalog(ctx: AuthContext = Depends(require_permission("analyses.read"))) -> dict:
+    """Static OAC №130/№98 OS event categories — no DB writes."""
+    return oac_catalog()
+
+
+@router.get("/oac/compliance")
+def oac_org_compliance(
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Org-wide OAC coverage from latest analyses. Read-only overlay — does not touch schemas."""
+    payload = evaluate_org(db, ctx.organization_id)
+    payload["organization"] = {
+        "id": ctx.organization.id,
+        "name": ctx.organization.name,
+        "slug": ctx.organization.slug,
+    }
+    return payload
+
+
+@router.get("/oac/compliance/hosts/{host_id}")
+def oac_host_compliance(
+    host_id: str,
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = _get_org_host(
+        db,
+        ctx.organization_id,
+        host_id,
+        selectinload(Host.runs).selectinload(AnalysisRun.snapshot),
+        selectinload(Host.runs).selectinload(AnalysisRun.host),
+    )
+    latest = sorted(host.runs, key=lambda run: run.version_number, reverse=True)
+    if not latest:
+        return {
+            "host_id": host.id,
+            "hostname": host.hostname,
+            "run_id": None,
+            "score": None,
+            "status": "no_data",
+            "categories": [],
+            "sources": oac_catalog()["sources"],
+            "message": "Нет загруженных анализов для оценки ОАЦ.",
+            "read_only": True,
+            "db_safe": True,
+        }
+    return evaluate_run(latest[0])
+
+
+@router.get("/oac/compliance/analyses/{run_id}")
+def oac_analysis_compliance(
+    run_id: str,
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _get_org_run(
+        db,
+        ctx.organization_id,
+        run_id,
+        selectinload(AnalysisRun.snapshot),
+        selectinload(AnalysisRun.host),
+    )
+    return evaluate_run(run)
 
 
 @router.get("/hosts")

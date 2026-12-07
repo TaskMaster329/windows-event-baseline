@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, scoreLabel } from "../api";
+import OacButton from "../components/OacButton";
 
 type MatrixHost = {
   host_id: string;
@@ -54,6 +55,7 @@ export default function MatrixPage() {
         <div className="text-sm text-slate-500">
           Хостов: {filteredHosts.length} · Event ID: {data.event_ids.length}
         </div>
+        <OacButton className="btn-primary" />
       </div>
       {!data.event_ids.length ? (
         <div className="panel p-5 text-sm text-slate-600 dark:text-slate-400">

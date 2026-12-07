@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api, severityClass } from "../api";
+import OacButton from "../components/OacButton";
 
 export default function EventsPage() {
   const [data, setData] = useState<any>({ items: [], notice: "" });
@@ -38,9 +39,12 @@ export default function EventsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Каталог событий</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">{data.notice}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Каталог событий</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">{data.notice}</p>
+        </div>
+        <OacButton />
       </div>
       {error && <div className="text-red-600">{error}</div>}
       <input className="input max-w-md" placeholder="Поиск Event ID / name / category / MITRE" value={q} onChange={(e) => setQ(e.target.value)} />
