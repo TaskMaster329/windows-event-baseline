@@ -30,7 +30,7 @@ OAC_SOURCES = [
     },
 ]
 
-# Indicative Windows Event IDs that evidence each §3.1 category when present in SIEM/CSV export.
+# Canonical Event ID set for §3.1 (customer-approved mapping).
 # A category is "covered" if at least one mapped Event ID was detected on the host/run.
 OAC_OS_CATEGORIES: list[dict] = [
     {
@@ -38,17 +38,17 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Запуск и (или) остановка системы и (или) процессов",
         "orders": ["130", "98"],
-        "event_ids": [4608, 4609, 1100, 4688, 4689],
-        "notes": "№98: запуск процессов — с записью аудита команд/скриптов (4688 + Include command line; PowerShell 4104).",
-        "extra_event_ids": [4104],
+        "event_ids": [4609, 4826, 12, 13, 41, 1074, 6005, 6006, 6008, 4688, 4689, 1],
+        "notes": "№98: 4688 с Include command line; Sysmon 1 — Process Create.",
+        "extra_event_ids": [],
     },
     {
         "id": "os.removable_peripheral",
         "clause": "3.1",
         "title": "Подключение съёмных носителей и периферии к портам ввода/вывода",
         "orders": ["130", "98"],
-        "event_ids": [6416, 6423, 6424],
-        "notes": "PnP / устройство подключено. Дополнительно смотрите журналы USB/DeviceSetupManager.",
+        "event_ids": [6416],
+        "notes": "PnP: новое устройство подключено к системе.",
         "extra_event_ids": [],
     },
     {
@@ -56,8 +56,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Установка и удаление ПО, изменение компонентов",
         "orders": ["130", "98"],
-        "event_ids": [1033, 1034, 11707, 11724, 4688],
-        "notes": "MSI Installer / Application log; частично Process Creation.",
+        "event_ids": [1033, 1034, 11707, 11728],
+        "notes": "Windows Installer / MSI (Application).",
         "extra_event_ids": [],
     },
     {
@@ -65,8 +65,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Аутентификация (вход/выход), успешные и неуспешные попытки",
         "orders": ["130", "98"],
-        "event_ids": [4624, 4625, 4634, 4647, 4648, 4776, 4768, 4769, 4771],
-        "notes": "Локальный и доменный вход; Kerberos/NTLM.",
+        "event_ids": [4624, 4625, 4634, 4647, 21, 25, 4771, 4776, 4778, 4779],
+        "notes": "Logon/Logoff, Kerberos/NTLM, RDP session reconnect/disconnect (21/25).",
         "extra_event_ids": [],
     },
     {
@@ -74,8 +74,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Использование привилегированных учётных записей",
         "orders": ["130", "98"],
-        "event_ids": [4672, 4964],
-        "notes": "Special privileges / Special Groups.",
+        "event_ids": [4672, 4673],
+        "notes": "Special privileges assigned / privileged service called.",
         "extra_event_ids": [],
     },
     {
@@ -83,8 +83,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Создание, удаление, модификация учётных записей",
         "orders": ["130", "98"],
-        "event_ids": [4720, 4722, 4723, 4724, 4725, 4726, 4738, 4740, 4781],
-        "notes": "User Account Management.",
+        "event_ids": [4720, 4722, 4726, 4738, 4725, 4740, 4723, 4724, 4741, 4728, 4732, 4756],
+        "notes": "User/computer accounts + group membership (4728/4732/4756).",
         "extra_event_ids": [],
     },
     {
@@ -92,8 +92,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Неудавшиеся или отменённые действия пользователя и (или) процессы",
         "orders": ["130", "98"],
-        "event_ids": [4656, 4673, 4674, 4688],
-        "notes": "Отказы доступа / привилегий; смотрите Failure-аудит.",
+        "event_ids": [4656, 4674],
+        "notes": "Handle to object requested / operation attempted on privileged object.",
         "extra_event_ids": [],
     },
     {
@@ -102,7 +102,7 @@ OAC_OS_CATEGORIES: list[dict] = [
         "title": "Создание или изменение заданий планировщика",
         "orders": ["130", "98"],
         "event_ids": [4698, 4699, 4700, 4701, 4702],
-        "notes": "Other Object Access Events → Scheduled Task.",
+        "notes": "Scheduled Task created/deleted/enabled/disabled/updated.",
         "extra_event_ids": [],
     },
     {
@@ -110,8 +110,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Установка, удаление, перезапуск, ошибки запуска службы/сервиса",
         "orders": ["130", "98"],
-        "event_ids": [4697, 7040, 7034, 7036, 7045],
-        "notes": "Security 4697/7045 + System Service Control Manager.",
+        "event_ids": [7045, 4697, 7000, 7001, 7009, 7011, 7023, 7031, 7034, 7036],
+        "notes": "Service installed (7045/4697) + Service Control Manager errors/state.",
         "extra_event_ids": [],
     },
     {
@@ -119,8 +119,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Изменение системной конфигурации, сетевых настроек и МСЭ",
         "orders": ["130", "98"],
-        "event_ids": [4946, 4947, 4948, 4950, 4954, 4956, 5447],
-        "notes": "Windows Filtering Platform / firewall policy changes.",
+        "event_ids": [5447, 4946, 4947, 4948, 4949, 4950, 4954, 4956, 4957, 4958],
+        "notes": "WFP filter change + Windows Firewall rule/setting changes.",
         "extra_event_ids": [],
     },
     {
@@ -128,8 +128,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Изменение или попытки изменения настроек и средств управления защитой",
         "orders": ["130", "98"],
-        "event_ids": [4719, 1102, 4713, 4907, 4902],
-        "notes": "Audit policy / security log cleared / policy change.",
+        "event_ids": [4819, 4719, 6144, 6145],
+        "notes": "Central Access Policy / audit policy / GPO security policy applied.",
         "extra_event_ids": [],
     },
     {
@@ -137,11 +137,16 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Ведение журналов DNS-запросов",
         "orders": ["130", "98"],
-        "event_ids": [256, 257, 258, 259],
-        "notes": "№98 явно требует журналы DNS. DNS Server Analytical / клиентский лог; также Sysmon 22.",
-        "extra_event_ids": [22],
+        "event_ids": [22],
+        "notes": "Sysmon Event ID 22 (DNS query). №98 требует журналы DNS-запросов.",
+        "extra_event_ids": [],
     },
 ]
+
+# Flat unique list for tests / export.
+OAC_REQUIRED_EVENT_IDS: tuple[int, ...] = tuple(
+    dict.fromkeys(eid for cat in OAC_OS_CATEGORIES for eid in cat["event_ids"])
+)
 
 
 def oac_catalog() -> dict:
@@ -154,6 +159,7 @@ def oac_catalog() -> dict:
             "в уже загруженных CSV/анализах. База данных и baseline не изменяются."
         ),
         "sources": OAC_SOURCES,
+        "required_event_ids": list(OAC_REQUIRED_EVENT_IDS),
         "categories": [
             {
                 "id": c["id"],
