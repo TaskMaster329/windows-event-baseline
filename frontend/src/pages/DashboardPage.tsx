@@ -66,14 +66,18 @@ export default function DashboardPage() {
         {cards.map((card) => (
           <Link key={card.label} to={card.to} className="stat-card">
             <div className="stat-card-label">{card.label}</div>
-            <div className={`stat-card-value ${card.label === "Critical Missing" ? "text-red-700" : ""}`}>{card.value}</div>
+            <div className={`stat-card-value ${card.label === "Critical Missing" ? "text-red-600 dark:text-red-300" : ""}`}>
+              {card.value}
+            </div>
           </Link>
         ))}
       </div>
 
       {!!criticalHosts.length && (
-        <div className="panel border-red-200 p-4 dark:border-red-900">
-          <h2 className="mb-3 font-medium text-red-800 dark:text-red-200">Хосты с Critical Missing</h2>
+        <div className="panel border-red-200/80 p-5 dark:border-red-900">
+          <h2 className="mb-3 text-sm font-semibold tracking-tight text-red-800 dark:text-red-200">
+            Хосты с Critical Missing
+          </h2>
           <ul className="space-y-2 text-sm">
             {criticalHosts.map((host: any) => (
               <li key={host.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -88,23 +92,23 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="panel p-4">
-        <h2 className="mb-3 font-medium">Compliance по хостам</h2>
+      <div className="panel p-5">
+        <h2 className="mb-3 text-sm font-semibold tracking-tight">Compliance по хостам</h2>
         <div className="h-64">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chart}>
               <XAxis dataKey="name" hide />
               <YAxis domain={[0, 100]} />
               <Tooltip />
-              <Bar dataKey="score" fill="#2563eb" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="score" fill="#0D9488" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
 
       <div className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-paper-200 p-4 dark:border-ink-700">
-          <h2 className="font-medium">Хосты</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-paper-200/80 p-4 dark:border-ink-700">
+          <h2 className="text-sm font-semibold tracking-tight">Хосты</h2>
           <input className="input max-w-xs" placeholder="Поиск…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="overflow-x-auto">
@@ -145,9 +149,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="panel p-4">
+      <div className="panel p-5">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-medium">Последние загрузки</h2>
+          <h2 className="text-sm font-semibold tracking-tight">Последние загрузки</h2>
           <Link className="text-sm text-accent hover:underline" to="/history">
             Вся история
           </Link>

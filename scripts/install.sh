@@ -18,7 +18,7 @@ VERBOSE="${WEBA_VERBOSE:-0}"
 LOG_FILE="${WEBA_INSTALL_LOG:-/tmp/weba-install.log}"
 
 STEP=0
-TOTAL_STEPS=8
+TOTAL_STEPS=9
 SPINNER_PID=""
 
 if [[ -t 1 ]] && [[ "${TERM:-}" != "dumb" ]]; then
@@ -322,8 +322,53 @@ step_ready() {
   return 0
 }
 
+wait_for_admin_credentials() {
+  # API bootstrap writes this on first start (volume: data/).
+  local cred_file="${INSTALL_DIR}/data/initial_admin_credentials.txt"
+  local i
+  for i in $(seq 1 40); do
+    if [[ -f "$cred_file" ]] && grep -q '^email=' "$cred_file" && grep -q '^password=' "$cred_file"; then
+      echo "$cred_file"
+      return 0
+    fi
+    sleep 2
+  done
+  echo ""
+  return 1
+}
+
+print_admin_credentials() {
+  local cred_file="$1"
+  local email password
+  if [[ -z "$cred_file" || ! -f "$cred_file" ]]; then
+    echo
+    echo "  ${C_YELLOW}${C_BOLD}Admin credentials${C_RESET}"
+    echo "  ${C_YELLOW}Файл ещё не появился. Проверьте логи API и:${C_RESET}"
+    echo "  ${C_DIM}${INSTALL_DIR}/data/initial_admin_credentials.txt${C_RESET}"
+    echo "  ${C_DIM}docker compose -f ${INSTALL_DIR}/deploy/docker-compose.yml logs api | grep -i bootstrap${C_RESET}"
+    return 0
+  fi
+  email="$(awk -F= '/^email=/{print substr($0,7); exit}' "$cred_file" | tr -d '\r')"
+  password="$(awk -F= '/^password=/{print substr($0,10); exit}' "$cred_file" | tr -d '\r')"
+  echo
+  echo "  ${C_YELLOW}${C_BOLD}╭──────────────────────────────────────────╮${C_RESET}"
+  echo "  ${C_YELLOW}${C_BOLD}│  ПЕРВИЧНЫЙ ВХОД (сохраните и удалите)    │${C_RESET}"
+  echo "  ${C_YELLOW}${C_BOLD}╰──────────────────────────────────────────╯${C_RESET}"
+  echo
+  echo "  ${C_BOLD}User / Email${C_RESET}  ${email}"
+  echo "  ${C_BOLD}Password${C_RESET}      ${password}"
+  echo
+  echo "  ${C_BOLD}Файл${C_RESET}         ${cred_file}"
+  echo
+  echo "  ${C_RED}${C_BOLD}ВНИМАНИЕ:${C_RESET} ${C_RED}удалите этот файл сразу после входа!${C_RESET}"
+  echo "  ${C_DIM}rm -f ${cred_file}${C_RESET}"
+  echo "  ${C_DIM}WARNING: delete the credentials file after first login.${C_RESET}"
+  echo
+}
+
 summary() {
   local host="$1"
+  local cred_file=""
   echo
   echo "  ${C_GREEN}${C_BOLD}╭──────────────────────────────────────────╮${C_RESET}"
   echo "  ${C_GREEN}${C_BOLD}│ Installation complete                    │${C_RESET}"
@@ -340,7 +385,16 @@ summary() {
   echo "  ${C_DIM}systemctl start|stop|restart|reload|status weba${C_RESET}"
   echo "  ${C_DIM}Updates: UI → Настройки → Проверить обновления${C_RESET}"
   echo "  ${C_DIM}Browser will warn about the self-signed certificate — that is expected.${C_RESET}"
-  echo
+
+  begin_step "Reading initial admin credentials"
+  cred_file="$(wait_for_admin_credentials || true)"
+  if [[ -n "$cred_file" ]]; then
+    ok_step "Credentials file ready"
+  else
+    stop_spinner
+    echo "  ${C_YELLOW}!${C_RESET} [${STEP}/${TOTAL_STEPS}] Credentials file not ready yet"
+  fi
+  print_admin_credentials "$cred_file"
 }
 
 main() {

@@ -130,38 +130,52 @@ export default function Layout({ children }: { children: ReactNode }) {
   );
 
   if (!ready) {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-ink-600">Загрузка…</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-ink-600">
+        <div className="flex items-center gap-3 animate-fade-in">
+          <img src="/logo-64.png" alt="" className="h-9 w-9 rounded-lg" />
+          <span>Загрузка…</span>
+        </div>
+      </div>
+    );
   }
 
   if (authMode !== "none" && !token) {
     return <Navigate to="/login" replace />;
   }
 
-  const sidebarWidth = collapsed ? "w-[4.25rem]" : "w-60";
+  const sidebarWidth = collapsed ? "w-[4.5rem]" : "w-64";
 
   return (
-    <div className="min-h-screen bg-paper-50 dark:bg-ink-950">
-      <div className={`min-h-screen lg:grid ${collapsed ? "lg:grid-cols-[4.25rem_1fr]" : "lg:grid-cols-[15rem_1fr]"}`}>
+    <div className="min-h-screen">
+      <div className={`min-h-screen lg:grid ${collapsed ? "lg:grid-cols-[4.5rem_1fr]" : "lg:grid-cols-[16rem_1fr]"}`}>
         <aside
-          className={`flex flex-col border-b border-paper-200 bg-ink-900 text-paper-100 dark:border-ink-700 lg:border-b-0 lg:border-r ${sidebarWidth}`}
+          className={`relative flex flex-col overflow-hidden border-b border-ink-700/80 bg-ink-900 text-paper-100 lg:border-b-0 lg:border-r lg:border-ink-800 ${sidebarWidth}`}
         >
-          <div className={`flex items-center gap-2 border-b border-ink-700 p-3 ${collapsed ? "justify-center" : ""}`}>
-            <Link to="/" className={`block ${collapsed ? "text-center" : ""}`} title="WEBA">
-              <div className={`font-semibold tracking-tight ${collapsed ? "text-lg" : ""}`}>{collapsed ? "W" : "WEBA"}</div>
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(600px_280px_at_0%_0%,rgba(20,184,166,0.16),transparent_60%)]" aria-hidden />
+          <div className={`relative flex items-center gap-3 border-b border-white/5 p-3 ${collapsed ? "justify-center" : ""}`}>
+            <Link to="/" className={`flex items-center gap-3 ${collapsed ? "" : "min-w-0"}`} title="WEBA">
+              <img
+                src={collapsed ? "/logo-64.png" : "/logo-64.png"}
+                alt="WEBA"
+                className={`rounded-xl shadow-soft ${collapsed ? "h-9 w-9" : "h-10 w-10"}`}
+              />
               {!collapsed && (
-                <>
-                  <div className="text-[10px] uppercase tracking-[0.18em] text-paper-300">SOC Platform</div>
-                  <div className="text-xs text-paper-300">Event Baseline Analyzer</div>
-                </>
+                <div className="min-w-0">
+                  <div className="text-lg font-extrabold tracking-tight text-white">WEBA</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-bright/80">SOC Platform</div>
+                </div>
               )}
             </Link>
           </div>
 
-          <nav className="flex-1 space-y-4 overflow-y-auto p-2">
+          <nav className="relative flex-1 space-y-5 overflow-y-auto p-2.5">
             {visibleGroups.map((group) => (
               <div key={group.title}>
                 {!collapsed && (
-                  <div className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">{group.title}</div>
+                  <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-paper-300/50">
+                    {group.title}
+                  </div>
                 )}
                 <ul className="space-y-0.5">
                   {group.items.map((item) => (
@@ -171,11 +185,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                         end={item.end}
                         title={collapsed ? item.label : undefined}
                         className={({ isActive }) =>
-                          `block rounded-md px-2 py-2 text-sm transition ${
+                          `nav-link ${
                             isActive
-                              ? "bg-accent text-white"
-                              : "text-paper-200 hover:bg-ink-800 hover:text-white"
-                          } ${collapsed ? "text-center text-xs" : ""}`
+                              ? "nav-link-active"
+                              : "text-paper-300/85 hover:bg-white/5 hover:text-white"
+                          } ${collapsed ? "justify-center px-2 text-xs" : ""}`
                         }
                       >
                         {collapsed ? item.label.slice(0, 2) : item.label}
@@ -187,16 +201,16 @@ export default function Layout({ children }: { children: ReactNode }) {
             ))}
           </nav>
 
-          <div className="border-t border-ink-700 p-2">
+          <div className="relative border-t border-white/5 p-2.5">
             {!collapsed && user && (
-              <div className="mb-2 truncate px-2 text-xs text-paper-300">
+              <div className="mb-2 truncate rounded-lg bg-white/5 px-2.5 py-2 text-xs text-paper-300">
                 <div className="truncate font-medium text-paper-100">{user.email}</div>
-                {role && <div className="text-ink-600">{role}</div>}
+                {role && <div className="mt-0.5 text-paper-300/60">{role}</div>}
               </div>
             )}
             <button
               type="button"
-              className="btn-ghost w-full border-ink-700 text-paper-200 hover:bg-ink-800"
+              className="btn-ghost w-full border-white/10 bg-transparent text-paper-200 hover:bg-white/5"
               onClick={() => setCollapsed((v) => !v)}
               title={collapsed ? "Развернуть меню" : "Свернуть меню"}
             >
@@ -206,7 +220,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </aside>
 
         <div className="flex min-h-screen min-w-0 flex-col">
-          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-paper-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-ink-700 dark:bg-ink-900/95 md:px-6">
+          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-paper-200/80 bg-white/75 px-4 py-3 backdrop-blur-xl dark:border-ink-700 dark:bg-ink-900/75 md:px-6">
             <Breadcrumbs />
             <div className="flex flex-wrap items-center gap-2">
               {organizations.length > 0 && (
@@ -235,7 +249,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 onClick={() => setDark((v) => !v)}
                 title="Тема"
               >
-                {dark ? "☀" : "☾"}
+                {dark ? "Светлая" : "Тёмная"}
               </button>
               {authMode !== "none" && user && (
                 <div className="relative" ref={menuRef}>
@@ -250,7 +264,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     {user.email.split("@")[0]}
                   </button>
                   {menuOpen && (
-                    <div className="absolute right-0 top-full z-30 mt-1 w-56 rounded-lg border border-paper-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-800">
+                    <div className="absolute right-0 top-full z-30 mt-1 w-56 animate-fade-up rounded-xl border border-paper-200 bg-white p-2 shadow-lift dark:border-ink-700 dark:bg-ink-800">
                       <div className="border-b border-paper-200 px-2 pb-2 text-sm dark:border-ink-700">
                         <div className="font-medium">{user.email}</div>
                         <div className="text-xs text-ink-600 dark:text-paper-300">Роль: {role || "—"}</div>
@@ -264,7 +278,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               )}
             </div>
           </header>
-          <main className="flex-1 p-4 md:p-6 lg:p-8">{children}</main>
+          <main className="flex-1 animate-fade-in p-4 md:p-6 lg:p-8">{children}</main>
         </div>
       </div>
     </div>

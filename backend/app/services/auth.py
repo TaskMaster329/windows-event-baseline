@@ -25,9 +25,17 @@ _INSECURE_BOOTSTRAP_PASSWORDS = frozenset({"", "changemenow!", "changeme", "admi
 def _write_initial_credentials(email: str, password: str) -> str:
     path = data_root() / "initial_admin_credentials.txt"
     body = (
-        "# WEBA initial administrator credentials — delete this file after first login.\n"
+        "######################################################################\n"
+        "# WEBA — первичные учётные данные администратора\n"
+        "#\n"
+        "# ВНИМАНИЕ: удалите этот файл сразу после первого входа!\n"
+        "#   rm -f /opt/weba/data/initial_admin_credentials.txt\n"
+        "#\n"
+        "# WARNING: Delete this file immediately after first login.\n"
+        "######################################################################\n"
         f"email={email}\n"
         f"password={password}\n"
+        f"user={email}\n"
     )
     path.write_text(body, encoding="utf-8")
     try:

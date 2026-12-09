@@ -1,0 +1,12 @@
+{
+  "name": "WEBA — Baseline Compliance",
+  "short_name": "WEBA",
+  "description": "Windows Event Baseline Compliance Analyzer",
+  "icons": [
+    { "src": "/favicon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/logo-512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "theme_color": "#0B1220",
+  "background_color": "#F3F6F8",
+  "display": "standalone"
+}
