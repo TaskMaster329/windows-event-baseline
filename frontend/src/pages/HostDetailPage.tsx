@@ -19,6 +19,7 @@ export default function HostDetailPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [osVersion, setOsVersion] = useState("");
   const [description, setDescription] = useState("");
+  const [siemHostIp, setSiemHostIp] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<TabId>("overview");
@@ -30,6 +31,7 @@ export default function HostDetailPage() {
         setSelected(data.profiles.map((p: any) => p.code));
         setOsVersion(data.os_version || "");
         setDescription(data.description || "");
+        setSiemHostIp(data.siem_host_ip || "");
       })
       .catch((err) => setError(err.message));
 
@@ -46,7 +48,12 @@ export default function HostDetailPage() {
       await api(`/hosts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ os_version: osVersion, description, profile_codes: selected }),
+        body: JSON.stringify({
+          os_version: osVersion,
+          description,
+          siem_host_ip: siemHostIp,
+          profile_codes: selected,
+        }),
       });
       setMessage("Сохранено. Новый анализ будет использовать обновлённые профили.");
       load();
@@ -69,6 +76,9 @@ export default function HostDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <OacButton to={`/oac?host=${host.id}`} />
+          <Link className="btn-ghost" to={`/siem?host=${host.id}`}>
+            Из SIEM
+          </Link>
           <Link className="btn-primary" to={`/upload?host=${host.id}`}>
             Загрузить CSV
           </Link>
@@ -104,6 +114,7 @@ export default function HostDetailPage() {
           <div className="panel p-4 sm:col-span-2 lg:col-span-4">
             <div className="text-sm text-ink-600 dark:text-paper-300">
               <DetailRow label="OS" value={host.os_version || "—"} />
+              <DetailRow label="SIEM HOST_IP" value={host.siem_host_ip || "—"} />
               <DetailRow label="Профили" value={host.profiles.map((p: any) => p.name).join(", ") || "—"} />
               <DetailRow
                 label="Последний анализ"
@@ -173,6 +184,15 @@ export default function HostDetailPage() {
           <label className="text-sm">
             OS Version
             <input className="input mt-1" value={osVersion} onChange={(e) => setOsVersion(e.target.value)} />
+          </label>
+          <label className="text-sm">
+            SIEM HOST_IP <span className="text-ink-600">(eventsource_ipv4)</span>
+            <input
+              className="input mt-1 font-mono"
+              placeholder="10.0.0.15"
+              value={siemHostIp}
+              onChange={(e) => setSiemHostIp(e.target.value)}
+            />
           </label>
           <label className="text-sm md:col-span-2">
             Описание

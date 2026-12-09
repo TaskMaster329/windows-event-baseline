@@ -38,6 +38,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-weba-jwt-secret}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@weba.local}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      SIEM_BASE_URL: ${SIEM_BASE_URL:-}
+      SIEM_TOKEN: ${SIEM_TOKEN:-}
+      SIEM_VERIFY_TLS: ${SIEM_VERIFY_TLS:-false}
+      SIEM_DEFAULT_DAYS: ${SIEM_DEFAULT_DAYS:-1}
     volumes:
       - ../data:/data
       - ../backups:/backups

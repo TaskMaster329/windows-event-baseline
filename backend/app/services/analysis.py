@@ -167,6 +167,35 @@ def _requirement_snapshot(requirements: list[Requirement]) -> list[dict]:
     ]
 
 
+def run_analysis_from_event_ids(
+    db: Session,
+    *,
+    hostname: str,
+    profile_codes: list[str],
+    event_ids: list[int],
+    source_label: str = "siem-events.csv",
+    os_version: str | None = None,
+    description: str | None = None,
+    organization_id: str | None = None,
+) -> AnalysisRun:
+    """Create an analysis version from a list of Event IDs (e.g. SIEM query result)."""
+    from app.services.siem import event_ids_to_csv_bytes
+
+    unique = sorted({int(eid) for eid in event_ids})
+    if not unique:
+        raise ValueError("SIEM не вернул ни одного Event ID.")
+    csv_bytes = event_ids_to_csv_bytes(unique)
+    return run_analysis(
+        db,
+        hostname=hostname,
+        profile_codes=profile_codes,
+        files=[(source_label, csv_bytes)],
+        os_version=os_version,
+        description=description,
+        organization_id=organization_id,
+    )
+
+
 def run_analysis(
     db: Session,
     *,
@@ -465,6 +494,7 @@ def serialize_host(host: Host) -> dict:
         "hostname": host.hostname,
         "os_version": host.os_version,
         "description": host.description,
+        "siem_host_ip": getattr(host, "siem_host_ip", None),
         "created_at": host.created_at,
         "updated_at": host.updated_at,
         "profiles": [

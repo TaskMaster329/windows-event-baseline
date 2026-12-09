@@ -39,7 +39,7 @@ from app.schemas import (
     ProfileUpdate,
     RequirementIn,
 )
-from app.services.analysis import run_analysis, serialize_host, serialize_run
+from app.services.analysis import run_analysis, run_analysis_from_event_ids, serialize_host, serialize_run
 from app.services.audit import write_audit
 from app.services.auth import (
     add_org_member,
@@ -80,6 +80,13 @@ from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
 from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
+from app.services.siem import (
+    fetch_event_ids,
+    public_siem_config,
+    save_siem_config,
+    validate_days,
+    validate_host_ip,
+)
 from app.services.storage import storage_stats
 from app.services.update_plan import validate_tag
 
@@ -133,6 +140,27 @@ class UserCreateBody(BaseModel):
     full_name: str = ""
     memberships: list[MembershipItem] = Field(default_factory=list)
     is_active: bool = True
+
+
+class SiemSettingsBody(BaseModel):
+    base_url: str | None = None
+    token: str | None = None
+    verify_tls: bool | None = None
+    default_days: int | None = Field(default=None, ge=1, le=3650)
+    events_path: str | None = None
+
+
+class SiemQueryBody(BaseModel):
+    """Pull Event IDs from SIEM. User fields: host_ip (HOST_IP), days (ago Nd)."""
+
+    host_id: str | None = None
+    hostname: str | None = None
+    host_ip: str | None = None
+    days: int = Field(default=1, ge=1, le=3650)
+    profile_codes: list[str] | None = None
+    os_version: str | None = None
+    description: str | None = None
+    save_host_ip: bool = True
 
 
 def _err(exc: Exception) -> HTTPException:
@@ -744,6 +772,15 @@ def patch_host(
         host.os_version = body.os_version
     if body.description is not None:
         host.description = body.description
+    if body.siem_host_ip is not None:
+        raw_ip = body.siem_host_ip.strip()
+        if raw_ip:
+            try:
+                host.siem_host_ip = validate_host_ip(raw_ip)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        else:
+            host.siem_host_ip = None
     if body.profile_codes is not None:
         profiles = list(db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(body.profile_codes))).all())
         if len(profiles) != len(set(body.profile_codes)):
@@ -834,6 +871,121 @@ async def upload_csv(
     except ValueError as exc:
         raise _err(exc) from exc
     return serialize_run(run)
+
+
+@router.get("/settings/siem")
+def siem_settings_get(
+    ctx: AuthContext = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return public_siem_config(db)
+
+
+@router.put("/settings/siem")
+def siem_settings_put(
+    body: SiemSettingsBody,
+    ctx: AuthContext = Depends(require_permission("settings.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        result = save_siem_config(
+            db,
+            base_url=body.base_url,
+            token=body.token,
+            verify_tls=body.verify_tls,
+            default_days=body.default_days,
+            events_path=body.events_path,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(db, "siem.settings_updated", entity_type="application", details={"configured": result.get("configured")})
+    db.commit()
+    return result
+
+
+@router.post("/siem/preview")
+def siem_preview(
+    body: SiemQueryBody,
+    ctx: AuthContext = Depends(require_permission("upload.run")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Fetch distinct Event IDs from SIEM without creating an analysis."""
+    host = None
+    if body.host_id:
+        host = _get_org_host(db, ctx.organization_id, body.host_id)
+    host_ip = body.host_ip or (host.siem_host_ip if host else None)
+    if not host_ip:
+        raise HTTPException(400, "Укажите HOST_IP (поле host_ip или siem_host_ip у хоста).")
+    try:
+        result = fetch_event_ids(db, host_ip=host_ip, days=body.days)
+    except ValueError as exc:
+        raise _err(exc) from exc
+    result["host_id"] = host.id if host else None
+    result["hostname"] = host.hostname if host else body.hostname
+    return result
+
+
+@router.post("/siem/analyze")
+def siem_analyze(
+    body: SiemQueryBody,
+    ctx: AuthContext = Depends(require_permission("upload.run")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Pull Event IDs from SIEM and create a new immutable analysis version."""
+    host = None
+    if body.host_id:
+        host = _get_org_host(
+            db,
+            ctx.organization_id,
+            body.host_id,
+            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+        )
+    hostname = (body.hostname or (host.hostname if host else "")).strip()
+    if not hostname:
+        raise HTTPException(400, "Укажите host_id или hostname.")
+
+    host_ip = body.host_ip or (host.siem_host_ip if host else None)
+    if not host_ip:
+        raise HTTPException(400, "Укажите HOST_IP (поле host_ip или siem_host_ip у хоста).")
+
+    if body.profile_codes:
+        codes = [c.strip() for c in body.profile_codes if c and c.strip()]
+    elif host:
+        codes = [a.profile.code for a in host.assignments if a.profile]
+    else:
+        codes = []
+    if not codes:
+        raise HTTPException(400, "Нужен хотя бы один Baseline-профиль.")
+
+    try:
+        ip = validate_host_ip(host_ip)
+        days = validate_days(body.days)
+        pulled = fetch_event_ids(db, host_ip=ip, days=days)
+        if body.save_host_ip and host is not None:
+            host.siem_host_ip = ip
+            db.flush()
+        run = run_analysis_from_event_ids(
+            db,
+            hostname=hostname,
+            profile_codes=codes,
+            event_ids=pulled["event_ids"],
+            source_label=f"siem-{ip}-ago{days}d.csv",
+            os_version=body.os_version or (host.os_version if host else None),
+            description=body.description,
+            organization_id=ctx.organization_id,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+
+    payload = serialize_run(run)
+    payload["siem"] = {
+        "host_ip": pulled["host_ip"],
+        "days": pulled["days"],
+        "ago": pulled["ago"],
+        "query": pulled["query"],
+        "event_count": pulled["count"],
+    }
+    return payload
 
 
 @router.get("/analyses")
@@ -1308,6 +1460,7 @@ def settings_view(
         "storage": storage_stats(),
         "auth_mode": settings.auth_mode,
         "catalog_notice": CATALOG_NOTICE,
+        "siem": public_siem_config(db),
         "organization": {
             "id": ctx.organization.id,
             "name": ctx.organization.name,

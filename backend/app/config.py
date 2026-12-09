@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://weba:weba@postgres:5432/weba"
     data_dir: str = "data"
     backup_dir: str = "backups"
-    app_version: str = "1.3.1"
+    app_version: str = "1.4.0"
     github_repo: str = ""
     github_token: str = ""
     updater_url: str = "http://updater:8090"
@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = ""
     bootstrap_org_name: str = "Default Organization"
     bootstrap_org_slug: str = "default"
+    # Optional SIEM defaults (UI/settings can override via application_settings).
+    siem_base_url: str = ""
+    siem_token: str = ""
+    siem_verify_tls: bool = False
+    siem_default_days: int = 1
 
 
 @lru_cache

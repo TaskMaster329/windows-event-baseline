@@ -86,6 +86,8 @@ class Host(Base):
     hostname_normalized: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     os_version: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
+    # IPv4/IPv6 used as eventsource_ipv4 in SIEM KQL (HOST_IP).
+    siem_host_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

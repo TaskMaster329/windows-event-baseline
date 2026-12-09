@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, scoreLabel } from "../api";
 
 const STEPS = ["Хост", "Профили", "Файлы", "Проверка", "Отправка"] as const;
@@ -145,11 +145,16 @@ export default function UploadPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <div>
-        <h1 className="page-title">Загрузка CSV</h1>
-        <p className="page-subtitle">
-          Пошаговый мастер: хост → профили → файлы → проверка → анализ. Несколько CSV объединяются в один анализ.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="page-title">Загрузка CSV</h1>
+          <p className="page-subtitle">
+            Пошаговый мастер: хост → профили → файлы → проверка → анализ. Несколько CSV объединяются в один анализ.
+          </p>
+        </div>
+        <Link className="btn-ghost" to={hostId ? `/siem?host=${hostId}` : "/siem"}>
+          Вместо CSV — из SIEM
+        </Link>
       </div>
 
       <div className="wizard-steps">
