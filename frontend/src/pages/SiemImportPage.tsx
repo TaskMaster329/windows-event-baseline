@@ -6,8 +6,14 @@ export default function SiemImportPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [hosts, setHosts] = useState<any[]>([]);
+  const [profiles, setProfiles] = useState<any[]>([]);
   const [siem, setSiem] = useState<any>(null);
+  const [mode, setMode] = useState<"existing" | "new">("existing");
   const [hostId, setHostId] = useState(params.get("host") || "");
+  const [hostname, setHostname] = useState("");
+  const [selectedProfiles, setSelectedProfiles] = useState<string[]>([]);
+  const [osVersion, setOsVersion] = useState("");
+  const [description, setDescription] = useState("");
   const [hostIp, setHostIp] = useState("");
   const [days, setDays] = useState(1);
   const [preview, setPreview] = useState<any>(null);
@@ -16,27 +22,49 @@ export default function SiemImportPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    Promise.all([api("/hosts"), api("/settings/siem")])
-      .then(([hostItems, siemCfg]) => {
+    Promise.all([api("/hosts"), api("/baselines"), api("/settings/siem")])
+      .then(([hostItems, baselineItems, siemCfg]) => {
         setHosts(hostItems);
+        setProfiles(baselineItems);
         setSiem(siemCfg);
         setDays(siemCfg.default_days || 1);
+        const preferred = baselineItems.find((item: any) => item.code === "member_server") || baselineItems[0];
+        if (preferred) setSelectedProfiles([preferred.code]);
+
         const preset = params.get("host");
-        const found = hostItems.find((h: any) => h.id === preset) || hostItems[0];
-        if (found) {
-          setHostId(found.id);
-          setHostIp(found.siem_host_ip || "");
+        if (preset) {
+          const found = hostItems.find((h: any) => h.id === preset);
+          if (found) {
+            setMode("existing");
+            applyExisting(found);
+            return;
+          }
+        }
+        if (!hostItems.length) {
+          setMode("new");
+        } else if (!preset) {
+          applyExisting(hostItems[0]);
         }
       })
       .catch((err) => setError(err.message));
   }, [params]);
+
+  function applyExisting(host: any) {
+    setHostId(host.id);
+    setHostname(host.hostname || "");
+    setHostIp(host.siem_host_ip || "");
+    setOsVersion(host.os_version || "");
+    setDescription(host.description || "");
+    const codes = (host.profiles || []).map((p: any) => p.code);
+    if (codes.length) setSelectedProfiles(codes);
+  }
 
   const selected = hosts.find((h) => h.id === hostId);
 
   function onHostChange(id: string) {
     setHostId(id);
     const found = hosts.find((h) => h.id === id);
-    setHostIp(found?.siem_host_ip || "");
+    if (found) applyExisting(found);
     setPreview(null);
   }
 
@@ -48,7 +76,28 @@ export default function SiemImportPage() {
     }
   }
 
+  function analyzeBody() {
+    const body: Record<string, unknown> = {
+      host_ip: hostIp.trim(),
+      days: Number(days),
+      save_host_ip: true,
+      profile_codes: selectedProfiles,
+      os_version: osVersion || null,
+      description: description || null,
+    };
+    if (mode === "existing") {
+      body.host_id = hostId;
+    } else {
+      body.hostname = hostname.trim();
+    }
+    return body;
+  }
+
   async function runPreview() {
+    if (!hostIp.trim()) {
+      setError("Укажите HOST_IP.");
+      return;
+    }
     setBusy(true);
     setError("");
     setPreview(null);
@@ -56,7 +105,12 @@ export default function SiemImportPage() {
       const result = await api("/siem/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host_id: hostId || null, host_ip: hostIp.trim(), days: Number(days) }),
+        body: JSON.stringify({
+          host_id: mode === "existing" ? hostId || null : null,
+          hostname: mode === "new" ? hostname.trim() || null : null,
+          host_ip: hostIp.trim(),
+          days: Number(days),
+        }),
       });
       setPreview(result);
       setDebug({ last_request: result.debug || null, note: "preview ok" });
@@ -70,12 +124,20 @@ export default function SiemImportPage() {
 
   async function onAnalyze(e: FormEvent) {
     e.preventDefault();
-    if (!hostId) {
+    if (mode === "existing" && !hostId) {
       setError("Выберите хост.");
+      return;
+    }
+    if (mode === "new" && !hostname.trim()) {
+      setError("Укажите hostname нового хоста.");
       return;
     }
     if (!hostIp.trim()) {
       setError("Укажите HOST_IP.");
+      return;
+    }
+    if (!selectedProfiles.length) {
+      setError("Выберите хотя бы один Baseline-профиль.");
       return;
     }
     setBusy(true);
@@ -84,12 +146,7 @@ export default function SiemImportPage() {
       const run = await api("/siem/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          host_id: hostId,
-          host_ip: hostIp.trim(),
-          days: Number(days),
-          save_host_ip: true,
-        }),
+        body: JSON.stringify(analyzeBody()),
       });
       navigate(`/analyses/${run.id}`);
     } catch (err: any) {
@@ -131,24 +188,97 @@ export default function SiemImportPage() {
               <strong>Дни</strong> — окно <span className="font-mono">ago(Nd)</span>, только целое число дней (суффикс{" "}
               <span className="font-mono">d</span> добавляется сам)
             </li>
-            <li>
-              URL / TOKEN — в системных настройках (общие для всех хостов)
-            </li>
+            <li>URL / TOKEN — в системных настройках (общие для всех хостов)</li>
           </ul>
         </div>
 
-        <label className="block text-sm">
-          Хост *
-          <select className="input mt-1" value={hostId} onChange={(e) => onHostChange(e.target.value)} required>
-            <option value="">Выберите…</option>
-            {hosts.map((host) => (
-              <option key={host.id} value={host.id}>
-                {host.hostname}
-                {host.siem_host_ip ? ` · ${host.siem_host_ip}` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={`rounded-md px-3 py-2 text-sm ${mode === "existing" ? "bg-accent text-white" : "bg-paper-100 dark:bg-ink-800"}`}
+            onClick={() => setMode("existing")}
+            disabled={!hosts.length}
+          >
+            Существующий хост
+          </button>
+          <button
+            type="button"
+            className={`rounded-md px-3 py-2 text-sm ${mode === "new" ? "bg-accent text-white" : "bg-paper-100 dark:bg-ink-800"}`}
+            onClick={() => {
+              setMode("new");
+              setHostId("");
+              setHostname("");
+              setHostIp("");
+              setOsVersion("");
+              setDescription("");
+              setPreview(null);
+            }}
+          >
+            Новый хост
+          </button>
+        </div>
+
+        {mode === "existing" ? (
+          <label className="block text-sm">
+            Хост *
+            <select className="input mt-1" value={hostId} onChange={(e) => onHostChange(e.target.value)} required>
+              <option value="">Выберите…</option>
+              {hosts.map((host) => (
+                <option key={host.id} value={host.id}>
+                  {host.hostname}
+                  {host.siem_host_ip ? ` · ${host.siem_host_ip}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm sm:col-span-2">
+              Hostname *
+              <input
+                className="input mt-1"
+                placeholder="dc01.example.local"
+                value={hostname}
+                onChange={(e) => setHostname(e.target.value)}
+                required
+              />
+            </label>
+            <label className="block text-sm">
+              OS Version
+              <input className="input mt-1" value={osVersion} onChange={(e) => setOsVersion(e.target.value)} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              Описание
+              <textarea className="input mt-1" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+            </label>
+          </div>
+        )}
+
+        <div>
+          <div className="mb-2 text-sm font-medium">Baseline-профили *</div>
+          <div className="flex flex-wrap gap-2">
+            {profiles.map((profile) => {
+              const active = selectedProfiles.includes(profile.code);
+              return (
+                <button
+                  type="button"
+                  key={profile.id}
+                  className={`rounded-md px-3 py-2 text-sm ${active ? "bg-accent text-white" : "bg-paper-100 dark:bg-ink-800"}`}
+                  onClick={() =>
+                    setSelectedProfiles((prev) =>
+                      active ? prev.filter((code) => code !== profile.code) : [...prev, profile.code]
+                    )
+                  }
+                >
+                  {profile.name}
+                </button>
+              );
+            })}
+          </div>
+          {mode === "existing" && selected && !selected.profiles?.length && (
+            <div className="mt-2 text-xs text-amber-700">У хоста пока нет профилей — отметьте их выше перед анализом.</div>
+          )}
+        </div>
 
         <label className="block text-sm">
           HOST_IP * <span className="text-ink-600">(обязательно вводите / меняется по хосту)</span>
@@ -174,12 +304,6 @@ export default function SiemImportPage() {
           />
           <div className="mt-1 font-mono text-xs text-ink-600">→ ago({Number(days) || 1}d)</div>
         </label>
-
-        {selected && (
-          <div className="text-sm text-ink-600 dark:text-paper-300">
-            Профили: {(selected.profiles || []).map((p: any) => p.name).join(", ") || "не заданы — задайте на карточке хоста"}
-          </div>
-        )}
 
         {error && <div className="text-sm text-red-600">{error}</div>}
 

@@ -996,6 +996,13 @@ def siem_analyze(
             description=body.description,
             organization_id=ctx.organization_id,
         )
+        # Persist HOST_IP on newly created hosts too.
+        if body.save_host_ip:
+            created = db.get(Host, run.host_id)
+            if created is not None and created.siem_host_ip != ip:
+                created.siem_host_ip = ip
+                db.commit()
+                db.refresh(run)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
