@@ -23,6 +23,7 @@ export default function SystemSettingsPage() {
   const [busy, setBusy] = useState(false);
   const [siemUrl, setSiemUrl] = useState("");
   const [siemToken, setSiemToken] = useState("");
+  const [siemPath, setSiemPath] = useState("/api/v1/clickhouse-kql/events");
   const [siemDays, setSiemDays] = useState(1);
   const [siemVerify, setSiemVerify] = useState(false);
 
@@ -32,6 +33,7 @@ export default function SystemSettingsPage() {
         setSettings(data);
         const siem = data.siem || {};
         setSiemUrl(siem.base_url || "");
+        setSiemPath(siem.events_path || "/api/v1/clickhouse-kql/events");
         setSiemDays(siem.default_days || 1);
         setSiemVerify(Boolean(siem.verify_tls));
         setSiemToken("");
@@ -51,6 +53,7 @@ export default function SystemSettingsPage() {
     try {
       const body: Record<string, unknown> = {
         base_url: siemUrl.trim(),
+        events_path: siemPath.trim() || "/api/v1/clickhouse-kql/events",
         verify_tls: siemVerify,
         default_days: Number(siemDays) || 1,
       };
@@ -177,6 +180,20 @@ export default function SystemSettingsPage() {
               onChange={(e) => setSiemToken(e.target.value)}
               disabled={!can("settings.write")}
             />
+          </label>
+          <label className="text-sm md:col-span-2">
+            API path <span className="text-ink-600">(если 404 — проверьте путь)</span>
+            <input
+              className="input mt-1 font-mono"
+              placeholder="/api/v1/clickhouse-kql/events"
+              value={siemPath}
+              onChange={(e) => setSiemPath(e.target.value)}
+              disabled={!can("settings.write")}
+            />
+            <div className="mt-1 font-mono text-xs text-ink-600">
+              Итоговый URL: {(siemUrl || "").replace(/\/$/, "")}
+              {siemPath || "/api/v1/clickhouse-kql/events"}
+            </div>
           </label>
           <label className="text-sm">
             Дни по умолчанию (ago Nd)

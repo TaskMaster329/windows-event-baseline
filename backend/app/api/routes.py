@@ -82,6 +82,7 @@ from app.services.matrix import build_org_matrix
 from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
 from app.services.siem import (
     fetch_event_ids,
+    last_siem_debug,
     public_siem_config,
     save_siem_config,
     validate_days,
@@ -903,6 +904,24 @@ def siem_settings_put(
     return result
 
 
+@router.get("/siem/debug")
+def siem_debug(
+    ctx: AuthContext = Depends(require_permission("upload.run")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Temporary diagnostics: sanitized SIEM config + last request/response."""
+    cfg = public_siem_config(db)
+    return {
+        "config": cfg,
+        "last_request": last_siem_debug(),
+        "logs_hint": [
+            "docker compose -f /opt/weba/deploy/docker-compose.yml logs -f --tail=200 api",
+            "journalctl -u weba -n 100 --no-pager",
+            "Look for logger weba.siem (SIEM debug / SIEM request / SIEM response)",
+        ],
+    }
+
+
 @router.post("/siem/preview")
 def siem_preview(
     body: SiemQueryBody,
@@ -919,7 +938,10 @@ def siem_preview(
     try:
         result = fetch_event_ids(db, host_ip=host_ip, days=body.days)
     except ValueError as exc:
-        raise _err(exc) from exc
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "debug": last_siem_debug()},
+        ) from exc
     result["host_id"] = host.id if host else None
     result["hostname"] = host.hostname if host else body.hostname
     return result
@@ -975,7 +997,10 @@ def siem_analyze(
             organization_id=ctx.organization_id,
         )
     except ValueError as exc:
-        raise _err(exc) from exc
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "debug": last_siem_debug()},
+        ) from exc
 
     payload = serialize_run(run)
     payload["siem"] = {
@@ -984,6 +1009,7 @@ def siem_analyze(
         "ago": pulled["ago"],
         "query": pulled["query"],
         "event_count": pulled["count"],
+        "debug": pulled.get("debug"),
     }
     return payload
 

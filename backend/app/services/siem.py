@@ -9,6 +9,7 @@ User-supplied fields:
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 from typing import Any
 
@@ -18,9 +19,14 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import ApplicationSetting
 
+logger = logging.getLogger("weba.siem")
+
 SIEM_SETTING_KEY = "siem"
 DEFAULT_EVENTS_PATH = "/api/v1/clickhouse-kql/events"
 EVENT_ID_FIELD = "event_source_windows_event_event_id"
+
+# In-memory last attempt for /siem/debug (process-local, temporary).
+_LAST_DEBUG: dict[str, Any] = {}
 
 _IP_RE = re.compile(
     r"^(?:"
@@ -174,6 +180,16 @@ def parse_event_ids(payload: Any) -> list[int]:
     return sorted(ids)
 
 
+def last_siem_debug() -> dict[str, Any]:
+    return dict(_LAST_DEBUG)
+
+
+def _set_debug(payload: dict[str, Any]) -> None:
+    global _LAST_DEBUG
+    _LAST_DEBUG = payload
+    logger.warning("SIEM debug: %s", payload)
+
+
 def fetch_event_ids(
     db: Session,
     *,
@@ -188,25 +204,62 @@ def fetch_event_ids(
     window = validate_days(days)
     query = build_events_query(ip, window)
     url = f"{cfg['base_url']}{cfg['events_path']}"
+    request_body = {"query": query}
     headers = {
         "Authorization": f"Bearer {cfg['token']}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
+    debug_base = {
+        "url": url,
+        "method": "POST",
+        "base_url": cfg["base_url"],
+        "events_path": cfg["events_path"],
+        "verify_tls": cfg["verify_tls"],
+        "host_ip": ip,
+        "days": window,
+        "query": query,
+        "token_prefix": (cfg["token"][:6] + "…") if cfg.get("token") else "",
+        "curl_hint": (
+            f"curl -sk '{url}' -H 'Authorization: Bearer ***' "
+            f"-H 'Content-Type: application/json' -d '{{\"query\":\"{query}\"}}'"
+        ),
+    }
+    logger.info(
+        "SIEM request POST %s host_ip=%s days=%s verify_tls=%s",
+        url,
+        ip,
+        window,
+        cfg["verify_tls"],
+    )
     try:
         with httpx.Client(verify=cfg["verify_tls"], timeout=timeout_sec) as client:
-            response = client.post(url, headers=headers, json={"query": query})
+            response = client.post(url, headers=headers, json=request_body)
     except httpx.HTTPError as exc:
-        raise ValueError(f"Ошибка соединения с SIEM: {exc}") from exc
+        debug = {**debug_base, "error": "connection", "exception": str(exc)}
+        _set_debug(debug)
+        raise ValueError(f"Ошибка соединения с SIEM: {exc} | debug={debug}") from exc
+
+    body_text = response.text or ""
+    debug = {
+        **debug_base,
+        "status_code": response.status_code,
+        "response_content_type": response.headers.get("content-type"),
+        "response_body_preview": body_text[:2000],
+    }
+    _set_debug(debug)
+    logger.info("SIEM response status=%s bytes=%s", response.status_code, len(body_text))
 
     if response.status_code >= 400:
-        detail = response.text[:500]
-        raise ValueError(f"SIEM HTTP {response.status_code}: {detail}")
+        # 404 usually means wrong base_url/events_path — surface URL clearly.
+        raise ValueError(
+            f"SIEM HTTP {response.status_code} for POST {url}: {body_text[:500]} | debug={debug}"
+        )
 
     try:
         body = response.json()
     except Exception as exc:
-        raise ValueError("SIEM вернул не-JSON ответ.") from exc
+        raise ValueError(f"SIEM вернул не-JSON ответ. debug={debug}") from exc
 
     event_ids = parse_event_ids(body)
     return {
@@ -217,6 +270,12 @@ def fetch_event_ids(
         "event_ids": event_ids,
         "count": len(event_ids),
         "message": body.get("message") if isinstance(body, dict) else "",
+        "debug": {
+            "url": url,
+            "status_code": response.status_code,
+            "events_path": cfg["events_path"],
+            "verify_tls": cfg["verify_tls"],
+        },
     }
 
 
