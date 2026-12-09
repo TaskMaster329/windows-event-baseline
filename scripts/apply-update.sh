@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Host-side updater triggered when data/update.requested appears.
-# Pattern adapted from Browser-Gateway (no code copied).
 set -euo pipefail
 
 ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"

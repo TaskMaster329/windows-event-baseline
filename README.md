@@ -6,7 +6,7 @@ CSV-выгрузка Event ID → сравнение с Baseline-профиля�
 
 ## Install (bare Ubuntu/Debian)
 
-Всё ставится в `/opt/weba` — по тому же принципу, что и [Browser-Gateway](https://github.com/TaskMaster329/Browser-Gateway).
+Установка в `/opt/weba` (Docker Compose + systemd).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baseline/main/scripts/install.sh | sudo bash
@@ -26,41 +26,31 @@ curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baselin
 | App | `/opt/weba` |
 | UI | `https://<host>:443/` (self-signed TLS; браузер предупредит — это нормально) |
 | HTTP | `:80` → redirect на HTTPS |
-| TLS certs | `/opt/weba/deploy/certs/` (`ensure-tls-cert.sh`) |
+| TLS certs | `/opt/weba/deploy/certs/` |
 | Compose env | `/opt/weba/deploy/.env` |
 | Backend env | `/opt/weba/configs/backend.env` |
 | Data / uploads | `/opt/weba/data` |
 | Backups | `/opt/weba/backups` |
+| Admin bootstrap | `/opt/weba/data/initial_admin_credentials.txt` (удалить после входа) |
 | Service | `systemctl start\|stop\|restart\|reload\|status weba` |
-| Updates | UI → Администрирование → Обновления (или Hard update) |
+| Updates | UI → Администрирование → Обновления |
 | Manual update | `sudo /opt/weba/scripts/manual-update.sh` |
-| Hard update | `sudo /opt/weba/scripts/hard-update.sh` — если обычный апдейт застрял |
-| Admin / RBAC | Пользователи, роли, аудит — в разделе «Администрирование» (права на API) |
+| Hard update | `sudo /opt/weba/scripts/hard-update.sh` |
 
 ## Обновление
-
-### С кнопки
-
-UI → **Настройки** → **Проверить обновления** → **Обновить**
-
-Нужен GitHub Release с тегом новее текущего `APP_VERSION`. Лог: `/opt/weba/data/update.log`.
-
-Если апдейт упал или git ругается на local changes → **Hard update** (reset + build без кэша).
-
-### Вручную
 
 ```bash
 # последний релиз
 sudo /opt/weba/scripts/manual-update.sh
 
 # конкретный тег
-sudo /opt/weba/scripts/manual-update.sh v1.1.6
+sudo /opt/weba/scripts/manual-update.sh v1.5.1
 
 # жёсткий апдейт (грязное дерево / failed apply)
 sudo /opt/weba/scripts/hard-update.sh
 ```
 
-Подробности и команды без скрипта: [docs/updates.md](docs/updates.md).
+Из UI: **Администрирование → Обновления**. Подробности: [docs/updates.md](docs/updates.md).
 
 ## Repository layout
 
@@ -73,7 +63,6 @@ packaging/        systemd units
 scripts/          install.sh, apply-update.sh, systemd-exec.sh
 docs/             architecture, releases, updates
 samples/          example CSV exports
-updater/          optional in-cluster update agent (legacy/alternate)
 ```
 
 ## Stack
@@ -86,7 +75,7 @@ updater/          optional in-cluster update agent (legacy/alternate)
 | Edge | Nginx |
 | Deploy | Docker Compose + systemd on a single host |
 
-## Manual Compose (без install.sh)
+## Manual Compose
 
 ```bash
 git clone https://github.com/TaskMaster329/windows-event-baseline.git
@@ -98,25 +87,19 @@ cd deploy
 docker compose --env-file .env up -d --build
 ```
 
-UI: https://localhost:443/ (self-signed → `curl -k https://localhost/api/health`)
+UI: `https://localhost:443/` (`curl -k https://localhost/api/health`).
 
-## Что умеет приложение
+## Возможности
 
 - Drag & Drop CSV, автоопределение кодировки/разделителя/колонки Event ID
 - Multi-profile Baseline (DC, Member, File, DNS, DHCP, Exchange, IIS, SQL, Workstation, Generic)
 - Статусы PRESENT / MISSING / UNKNOWN / OUT OF BASELINE / NOT APPLICABLE
 - Взвешенный Compliance Score; Critical Missing не маскируется процентом
-- История версий хоста и diff (NEW / REMOVED / GAPS / REGRESSIONS / IMPROVEMENTS)
+- История версий хоста и diff
 - Каталог событий + MITRE ATT&CK (только обоснованные связи)
+- ОАЦ №130/№98 overlay, импорт Event ID из SIEM (ClickHouse-KQL)
 - Экспорт HTML / PDF / CSV / JSON / XLSX
-- Обновления через GitHub Releases + host-side apply (как у Browser-Gateway)
-
-## Обновления
-
-**Кнопка:** Настройки → Проверить → Обновить.  
-**Вручную:** `sudo /opt/weba/scripts/manual-update.sh [vX.Y.Z]`.
-
-Подробнее: [docs/updates.md](docs/updates.md), [docs/releases.md](docs/releases.md).
+- Обновления через GitHub Releases + host-side apply
 
 ## Тесты
 

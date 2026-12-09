@@ -1,16 +1,16 @@
 # Архитектура
 
-## Раскладка как у Browser-Gateway
+## Раскладка на хосте
 
-| Browser-Gateway | WEBA |
-|-----------------|------|
-| `/opt/browser-gateway` | `/opt/weba` |
-| `deploy/docker-compose.yml` | то же |
-| `scripts/install.sh` | то же |
-| `scripts/apply-update.sh` + systemd path | то же |
+| Path | Назначение |
+|------|------------|
+| `/opt/weba` | Корень установки |
+| `deploy/docker-compose.yml` | Стек (postgres, api, frontend, nginx) |
+| `scripts/install.sh` | Первичная установка |
+| `scripts/apply-update.sh` + systemd path | Host-side обновления |
 | `packaging/systemd/*.service` | `weba.service`, `weba-update.*` |
-| `configs/backend.env` | то же |
-| Updates UI → marker file | `data/update.requested` |
+| `configs/backend.env` | Настройки API |
+| `data/update.requested` | Маркер запроса обновления из UI |
 
 ## Компоненты
 
@@ -32,6 +32,6 @@ API **не** монтирует Docker socket. Обновление выполн
 
 ## Схема БД
 
-hosts, baseline_*, event_catalog, mitre_techniques, analysis_*, recommendations, update_history, audit_log.
+hosts, baseline_*, event_catalog, mitre_techniques, analysis_*, recommendations, update_history, audit_log, organizations/users.
 
 Результаты анализа иммутабельны относительно правок Baseline.

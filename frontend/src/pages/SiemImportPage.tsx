@@ -17,7 +17,6 @@ export default function SiemImportPage() {
   const [hostIp, setHostIp] = useState("");
   const [days, setDays] = useState(1);
   const [preview, setPreview] = useState<any>(null);
-  const [debug, setDebug] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -68,14 +67,6 @@ export default function SiemImportPage() {
     setPreview(null);
   }
 
-  async function loadDebug() {
-    try {
-      setDebug(await api("/siem/debug"));
-    } catch (err: any) {
-      setError(err.message);
-    }
-  }
-
   function analyzeBody() {
     const body: Record<string, unknown> = {
       host_ip: hostIp.trim(),
@@ -113,10 +104,8 @@ export default function SiemImportPage() {
         }),
       });
       setPreview(result);
-      setDebug({ last_request: result.debug || null, note: "preview ok" });
     } catch (err: any) {
       setError(err.message);
-      await loadDebug();
     } finally {
       setBusy(false);
     }
@@ -151,7 +140,6 @@ export default function SiemImportPage() {
       navigate(`/analyses/${run.id}`);
     } catch (err: any) {
       setError(err.message);
-      await loadDebug();
     } finally {
       setBusy(false);
     }
@@ -314,9 +302,6 @@ export default function SiemImportPage() {
           <button className="btn-primary" type="submit" disabled={busy || !siem?.configured}>
             {busy ? "Запрос…" : "Загрузить и проанализировать"}
           </button>
-          <button type="button" className="btn-ghost" onClick={loadDebug}>
-            Debug SIEM
-          </button>
           <Link className="btn-ghost" to="/upload">
             Обычный CSV
           </Link>
@@ -332,21 +317,6 @@ export default function SiemImportPage() {
               {(preview.event_ids || []).join(", ")}
             </div>
             <pre className="mt-2 overflow-auto text-xs text-ink-600 dark:text-paper-300">{preview.query}</pre>
-          </div>
-        )}
-
-        {debug && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-            <div className="font-medium">SIEM debug (временно)</div>
-            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap font-mono text-xs">
-              {JSON.stringify(debug, null, 2)}
-            </pre>
-            <p className="mt-2 text-xs">
-              Логи API:{" "}
-              <span className="font-mono">
-                docker compose -f /opt/weba/deploy/docker-compose.yml logs -f --tail=200 api
-              </span>
-            </p>
           </div>
         )}
       </form>

@@ -1,7 +1,7 @@
 """Pure update planning: semver, checksums, image allowlist, rollback decision.
 
-The web application does not talk to the Docker socket. A separate updater
-process performs the privileged steps and uses this module for decisions.
+The web application does not talk to the Docker socket. Host-side scripts
+perform the privileged steps and use this module for decisions.
 """
 
 from __future__ import annotations

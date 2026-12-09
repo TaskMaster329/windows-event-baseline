@@ -904,24 +904,6 @@ def siem_settings_put(
     return result
 
 
-@router.get("/siem/debug")
-def siem_debug(
-    ctx: AuthContext = Depends(require_permission("upload.run")),
-    db: Session = Depends(get_db),
-) -> dict:
-    """Temporary diagnostics: sanitized SIEM config + last request/response."""
-    cfg = public_siem_config(db)
-    return {
-        "config": cfg,
-        "last_request": last_siem_debug(),
-        "logs_hint": [
-            "docker compose -f /opt/weba/deploy/docker-compose.yml logs -f --tail=200 api",
-            "journalctl -u weba -n 100 --no-pager",
-            "Look for logger weba.siem (SIEM debug / SIEM request / SIEM response)",
-        ],
-    }
-
-
 @router.post("/siem/preview")
 def siem_preview(
     body: SiemQueryBody,

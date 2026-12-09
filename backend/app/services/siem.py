@@ -25,7 +25,7 @@ SIEM_SETTING_KEY = "siem"
 DEFAULT_EVENTS_PATH = "/api/v1/clickhouse-kql/events"
 EVENT_ID_FIELD = "event_source_windows_event_event_id"
 
-# In-memory last attempt for /siem/debug (process-local, temporary).
+# Last SIEM HTTP attempt (process-local; returned in API error payloads).
 _LAST_DEBUG: dict[str, Any] = {}
 
 _IP_RE = re.compile(
