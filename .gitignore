@@ -21,9 +21,7 @@ backups/*
 Thumbs.db
 docker-compose.override.yml
 deploy/docker-compose.override.yml
-.cursor/
 .vscode/
-*.canvas.tsx
 
 *_seedcheck.db
 backend/_data/
