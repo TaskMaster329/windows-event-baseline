@@ -14,16 +14,28 @@ cd "$DEPLOY"
 # Ensure self-signed TLS material exists before nginx starts.
 bash "$ROOT/scripts/ensure-tls-cert.sh"
 
+dump_api_logs() {
+  echo "──── api container status / recent logs ────" >&2
+  "${COMPOSE[@]}" ps -a api 2>&1 | sed 's/^/  /' >&2 || true
+  "${COMPOSE[@]}" logs --tail=80 api 2>&1 | sed 's/^/  /' >&2 || true
+}
+
 cmd="${1:-}"
 case "$cmd" in
   start)
-    "${COMPOSE[@]}" up -d --remove-orphans
+    if ! "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout 420; then
+      dump_api_logs
+      exit 1
+    fi
     ;;
   stop)
     "${COMPOSE[@]}" stop
     ;;
   reload)
-    "${COMPOSE[@]}" up -d --remove-orphans
+    if ! "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout 420; then
+      dump_api_logs
+      exit 1
+    fi
     ;;
   build)
     "${COMPOSE[@]}" build

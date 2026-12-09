@@ -37,11 +37,15 @@ def _write_initial_credentials(email: str, password: str) -> str:
         f"password={password}\n"
         f"user={email}\n"
     )
-    path.write_text(body, encoding="utf-8")
     try:
-        path.chmod(0o600)
+        path.write_text(body, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
     except OSError:
-        pass
+        logger.exception("Failed to write initial credentials file to %s", path)
+        raise
     return str(path)
 
 

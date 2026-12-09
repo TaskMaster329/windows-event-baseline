@@ -31,12 +31,20 @@ def run_migrations() -> None:
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
+    log = logging.getLogger("weba.startup")
     data_root()
     backup_root()
-    run_migrations()
+    try:
+        run_migrations()
+    except Exception:
+        log.exception("Database migrations failed — API will not become healthy until fixed")
+        raise
     db = SessionLocal()
     try:
         seed_database(db)
+    except Exception:
+        log.exception("Database seed/bootstrap failed")
+        raise
     finally:
         db.close()
     yield

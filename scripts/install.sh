@@ -222,10 +222,19 @@ step_config() {
   docker_gid="$(getent group docker | cut -d: -f3 || true)"
   [[ -n "$docker_gid" ]] || die "Docker group not found"
 
+  local app_ver=""
+  if [[ -f "$INSTALL_DIR/VERSION" ]]; then
+    app_ver="$(tr -d '[:space:]' < "$INSTALL_DIR/VERSION")"
+  fi
+
   if [[ ! -f "$ef" ]]; then
     umask 077
     cp "$efx" "$ef"
+    if [[ -n "$app_ver" ]]; then
+      sed -i "s|^APP_VERSION=.*|APP_VERSION=${app_ver}|" "$ef"
+    fi
     sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand_secret)|" "$ef"
+    sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(rand_secret)|" "$ef"
     sed -i "s|^UPDATER_TOKEN=.*|UPDATER_TOKEN=$(rand_secret)|" "$ef"
     sed -i "s|^WEBA_PORT=.*|WEBA_PORT=${WEBA_PORT}|" "$ef"
     if grep -q '^WEBA_HTTP_PORT=' "$ef"; then
@@ -244,6 +253,13 @@ step_config() {
     sed -i "s|^GITHUB_REPO=.*|GITHUB_REPO=TaskMaster329/windows-event-baseline|" "$ef"
     chmod 600 "$ef"
   else
+    if [[ -n "$app_ver" ]]; then
+      if grep -q '^APP_VERSION=' "$ef"; then
+        sed -i "s|^APP_VERSION=.*|APP_VERSION=${app_ver}|" "$ef"
+      else
+        echo "APP_VERSION=${app_ver}" >> "$ef"
+      fi
+    fi
     if grep -q '^DOCKER_GID=' "$ef"; then
       sed -i "s|^DOCKER_GID=.*|DOCKER_GID=${docker_gid}|" "$ef"
     else
@@ -299,11 +315,22 @@ step_build_start() {
   ok_step "Images built"
 
   begin_step "Starting WEBA"
-  if systemctl is-active --quiet weba.service 2>/dev/null; then
-    run_quiet "Failed to restart service" systemctl restart weba.service
-  else
-    run_quiet "Failed to start service" systemctl start weba.service
-  fi
+  {
+    echo
+    echo "──── $(date -Is) :: systemctl start weba"
+    if systemctl is-active --quiet weba.service 2>/dev/null; then
+      systemctl restart weba.service
+    else
+      systemctl start weba.service
+    fi
+  } >>"$LOG_FILE" 2>&1 || {
+    {
+      echo "──── compose ps / api logs after failed start ────"
+      docker compose --env-file "$INSTALL_DIR/deploy/.env" -f "$INSTALL_DIR/deploy/docker-compose.yml" ps -a 2>&1 || true
+      docker compose --env-file "$INSTALL_DIR/deploy/.env" -f "$INSTALL_DIR/deploy/docker-compose.yml" logs --tail=120 api 2>&1 || true
+    } >>"$LOG_FILE" 2>&1 || true
+    die "Failed to start weba.service (see api logs above / journalctl -u weba -n 80)"
+  }
   ok_step "Service started"
 }
 

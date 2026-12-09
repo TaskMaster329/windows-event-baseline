@@ -10,7 +10,7 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/weba/deploy
 EnvironmentFile=-/opt/weba/deploy/.env
-TimeoutStartSec=300
+TimeoutStartSec=600
 TimeoutStopSec=120
 # Always invoke via bash: git checkout may restore scripts without +x (mode 644).
 ExecStart=/bin/bash /opt/weba/scripts/systemd-exec.sh start
