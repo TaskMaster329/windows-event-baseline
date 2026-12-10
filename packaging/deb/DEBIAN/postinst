@@ -1,0 +1,106 @@
+#!/bin/bash
+# WEBA offline .deb postinst — no internet required.
+set -euo pipefail
+
+INSTALL_DIR="${WEBA_INSTALL_DIR:-/opt/weba}"
+OFFLINE="${INSTALL_DIR}/offline"
+
+log() { echo "weba: $*"; }
+die() { echo "weba: ERROR: $*" >&2; exit 1; }
+
+ensure_docker() {
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    systemctl enable --now docker >/dev/null 2>&1 || true
+    return 0
+  fi
+
+  local debdir="${OFFLINE}/docker-debs"
+  if [[ -d "$debdir" ]] && compgen -G "${debdir}/*.deb" >/dev/null; then
+    log "Installing bundled Docker Engine packages (offline)…"
+    # Order: containerd → docker-ce-cli → docker-ce → plugins
+    # shellcheck disable=SC2086
+    dpkg -i ${debdir}/*.deb || true
+    # Resolve dependency order without network if possible
+    if ! command -v docker >/dev/null 2>&1; then
+      # Retry in dependency-friendly batches
+      dpkg -i "${debdir}"/containerd.io_*.deb 2>/dev/null || true
+      dpkg -i "${debdir}"/docker-ce-cli_*.deb 2>/dev/null || true
+      dpkg -i "${debdir}"/docker-ce_*.deb 2>/dev/null || true
+      dpkg -i "${debdir}"/docker-compose-plugin_*.deb 2>/dev/null || true
+      dpkg -i "${debdir}"/docker-buildx-plugin_*.deb 2>/dev/null || true
+      dpkg -i "${debdir}"/*.deb || true
+    fi
+    systemctl enable --now docker || die "failed to start docker after offline package install"
+    command -v docker >/dev/null 2>&1 || die "docker still missing after offline install"
+    docker compose version >/dev/null 2>&1 || die "docker compose plugin missing after offline install"
+    return 0
+  fi
+
+  die "Docker not found. Either pre-install Docker offline, or rebuild the .deb with WEBA_BUNDLE_DOCKER=1"
+}
+
+load_images() {
+  local imgdir="${OFFLINE}/images"
+  [[ -d "$imgdir" ]] || die "missing ${imgdir} (corrupt package)"
+  local f
+  local found=0
+  for f in "$imgdir"/*.tar.gz "$imgdir"/*.tar; do
+    [[ -e "$f" ]] || continue
+    found=1
+    log "Loading image archive $(basename "$f")…"
+    if [[ "$f" == *.gz ]]; then
+      gzip -dc "$f" | docker load
+    else
+      docker load -i "$f"
+    fi
+  done
+  [[ "$found" == "1" ]] || die "no image archives in ${imgdir}"
+}
+
+print_bootstrap() {
+  local cred="${INSTALL_DIR}/data/initial_admin_credentials.txt"
+  local i
+  for i in $(seq 1 45); do
+    if [[ -f "$cred" ]] && grep -q '^email=' "$cred" && grep -q '^password=' "$cred"; then
+      echo
+      echo "============================================================"
+      echo " WEBA primary admin credentials (DELETE after first login)"
+      echo "============================================================"
+      awk -F= '/^email=/{print " Email:    " substr($0,7)} /^password=/{print " Password: " substr($0,10)}' "$cred"
+      echo " File:     ${cred}"
+      echo " Remove:   rm -f ${cred}"
+      echo "============================================================"
+      echo
+      return 0
+    fi
+    sleep 2
+  done
+  log "Credentials file not ready yet — check: docker compose -f ${INSTALL_DIR}/deploy/docker-compose.yml logs api"
+}
+
+case "${1:-}" in
+  configure)
+    chmod 0755 \
+      "${INSTALL_DIR}/scripts/"*.sh \
+      2>/dev/null || true
+
+    touch "${OFFLINE}/.airgap"
+    ensure_docker
+    getent group docker >/dev/null 2>&1 || groupadd --system docker || true
+
+    load_images
+    bash "${INSTALL_DIR}/scripts/offline-configure.sh" "${INSTALL_DIR}"
+
+    systemctl enable weba.service
+    # Update watcher is optional offline (no GitHub); keep path disabled by default
+    systemctl disable weba-update.path >/dev/null 2>&1 || true
+
+    log "Starting weba.service…"
+    systemctl start weba.service || die "weba.service failed — see journalctl -u weba -n 80"
+
+    print_bootstrap
+    log "UI: https://$(hostname -I 2>/dev/null | awk '{print $1}'):443/  (self-signed TLS)"
+    ;;
+esac
+
+exit 0

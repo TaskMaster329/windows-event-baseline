@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+
+case "${1:-}" in
+  remove)
+    systemctl disable weba.service >/dev/null 2>&1 || true
+    systemctl disable weba-update.path >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/weba.service \
+      /etc/systemd/system/weba-update.service \
+      /etc/systemd/system/weba-update.path
+    systemctl daemon-reload || true
+    echo "weba: package removed. Data left in /opt/weba/data and /opt/weba/backups (and postgres volume)."
+    echo "weba: to wipe completely: docker volume rm deploy_weba_pg; rm -rf /opt/weba"
+    ;;
+  purge)
+    systemctl disable weba.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/weba.service \
+      /etc/systemd/system/weba-update.service \
+      /etc/systemd/system/weba-update.path
+    systemctl daemon-reload || true
+    if [[ "${WEBA_PURGE_DATA:-0}" == "1" ]]; then
+      rm -rf /opt/weba
+      docker volume rm deploy_weba_pg >/dev/null 2>&1 || true
+    else
+      echo "weba: purged unit files. Keeping /opt/weba data (set WEBA_PURGE_DATA=1 to wipe)."
+    fi
+    ;;
+esac
+
+exit 0

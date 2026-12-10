@@ -20,10 +20,18 @@ dump_api_logs() {
   "${COMPOSE[@]}" logs --tail=80 api 2>&1 | sed 's/^/  /' >&2 || true
 }
 
+# Air-gapped / .deb installs ship preloaded images — never pull or build.
+AIRGAP=0
+[[ -f "$ROOT/offline/.airgap" ]] && AIRGAP=1
+UP_FLAGS=(up -d --remove-orphans --wait --wait-timeout 420)
+if [[ "$AIRGAP" == "1" ]]; then
+  UP_FLAGS+=(--no-build --pull=never)
+fi
+
 cmd="${1:-}"
 case "$cmd" in
   start)
-    if ! "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout 420; then
+    if ! "${COMPOSE[@]}" "${UP_FLAGS[@]}"; then
       dump_api_logs
       exit 1
     fi
@@ -32,12 +40,16 @@ case "$cmd" in
     "${COMPOSE[@]}" stop
     ;;
   reload)
-    if ! "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout 420; then
+    if ! "${COMPOSE[@]}" "${UP_FLAGS[@]}"; then
       dump_api_logs
       exit 1
     fi
     ;;
   build)
+    if [[ "$AIRGAP" == "1" ]]; then
+      echo "offline/air-gap install: image build disabled (use preloaded offline/images)" >&2
+      exit 1
+    fi
     "${COMPOSE[@]}" build
     ;;
   *)

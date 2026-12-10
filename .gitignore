@@ -25,4 +25,7 @@ deploy/docker-compose.override.yml
 
 *_seedcheck.db
 backend/_data/
+dist/
+*.deb
+/offline/
 

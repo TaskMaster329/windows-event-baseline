@@ -12,6 +12,21 @@ CSV-выгрузка Event ID → сравнение с Baseline-профиля�
 curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baseline/main/scripts/install.sh | sudo bash
 ```
 
+### Offline / air-gap (`.deb`)
+
+Для серверов без интернета соберите пакет на машине с Docker и перенесите `.deb`:
+
+```bash
+./scripts/build-offline-deb.sh
+# опционально со встроенным Docker Engine:
+WEBA_BUNDLE_DOCKER=1 WEBA_DOCKER_CODENAME=jammy ./scripts/build-offline-deb.sh
+
+# на изолированном хосте:
+sudo dpkg -i dist/weba_*_amd64.deb
+```
+
+Подробности: [docs/offline-deb.md](docs/offline-deb.md).
+
 Опционально задать хост/порт:
 
 ```bash
@@ -59,9 +74,9 @@ backend/          FastAPI + SQLAlchemy + Alembic
 frontend/         React + TypeScript + Tailwind
 configs/          backend.env.example
 deploy/           docker-compose.yml + nginx + .env.example
-packaging/        systemd units
-scripts/          install.sh, apply-update.sh, systemd-exec.sh
-docs/             architecture, releases, updates
+packaging/        systemd units + offline .deb metadata
+scripts/          install.sh, build-offline-deb.sh, apply-update.sh
+docs/             architecture, releases, updates, offline-deb
 samples/          example CSV exports
 ```
 
