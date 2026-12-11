@@ -81,6 +81,7 @@ from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
 from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
 from app.services.clickhouse import (
+    events_to_csv_bytes,
     fetch_event_counts,
     last_clickhouse_debug,
     public_clickhouse_config,
@@ -1142,18 +1143,17 @@ def clickhouse_analyze(
         ip = validate_host_ip(_clickhouse_host_ip(body, host))
         days = validate_days(body.days)
         pulled = fetch_event_counts(db, host_ip=ip, days=days)
-        if not pulled["event_ids"]:
+        if not pulled["events"]:
             raise ValueError("ClickHouse не вернул ни одного Event ID.")
         if body.save_host_ip and host is not None:
             host.siem_host_ip = ip
             db.flush()
         safe_ip = ip.replace(":", "-")
-        run = run_analysis_from_event_ids(
+        run = run_analysis(
             db,
             hostname=hostname,
             profile_codes=codes,
-            event_ids=pulled["event_ids"],
-            source_label=f"clickhouse-{safe_ip}-{days}d.csv",
+            files=[(f"clickhouse-{safe_ip}-{days}d.csv", events_to_csv_bytes(pulled["events"]))],
             os_version=body.os_version or (host.os_version if host else None),
             description=body.description,
             organization_id=ctx.organization_id,

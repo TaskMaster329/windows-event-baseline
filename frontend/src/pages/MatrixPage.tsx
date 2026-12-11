@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, scoreLabel } from "../api";
 import OacButton from "../components/OacButton";
 
+type MatrixColumn = { key: string; event_id: number; channel: string };
 type MatrixHost = {
   host_id: string;
   hostname: string;
@@ -12,7 +13,12 @@ type MatrixHost = {
 };
 
 export default function MatrixPage() {
-  const [data, setData] = useState<{ event_ids: number[]; hosts: MatrixHost[]; organization?: any } | null>(null);
+  const [data, setData] = useState<{
+    event_ids: number[];
+    columns?: MatrixColumn[];
+    hosts: MatrixHost[];
+    organization?: any;
+  } | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
 
@@ -53,11 +59,11 @@ export default function MatrixPage() {
           onChange={(e) => setFilter(e.target.value)}
         />
         <div className="text-sm text-slate-500">
-          Хостов: {filteredHosts.length} · Event ID: {data.event_ids.length}
+          Хостов: {filteredHosts.length} · События: {(data.columns || data.event_ids).length}
         </div>
         <OacButton className="btn-primary" />
       </div>
-      {!data.event_ids.length ? (
+      {!(data.columns || data.event_ids).length ? (
         <div className="panel p-5 text-sm text-slate-600 dark:text-slate-400">
           Пока нет загруженных Event ID. <Link className="text-accent underline" to="/upload">Загрузите CSV</Link>.
         </div>
@@ -69,13 +75,14 @@ export default function MatrixPage() {
                 <th className="sticky left-0 z-20 border-b border-r border-paper-200 bg-paper-50 px-3 py-2 text-left dark:border-ink-700 dark:bg-ink-900">
                   Хост
                 </th>
-                {data.event_ids.map((eventId) => (
+                {(data.columns || data.event_ids.map((eventId) => ({ key: String(eventId), event_id: eventId, channel: "" }))).map((column) => (
                   <th
-                    key={eventId}
+                    key={column.key}
                     className="border-b border-paper-200 px-2 py-2 text-center font-mono text-xs dark:border-ink-700"
-                    title={`Event ID ${eventId}`}
+                    title={column.channel ? `${column.event_id} ${column.channel}` : `Event ID ${column.event_id}`}
                   >
-                    {eventId}
+                    <div>{column.event_id}</div>
+                    {column.channel ? <div className="max-w-[7rem] truncate font-sans font-normal">{column.channel}</div> : null}
                   </th>
                 ))}
               </tr>
@@ -89,11 +96,11 @@ export default function MatrixPage() {
                     </Link>
                     <div className="text-xs text-slate-500">{scoreLabel(host.compliance_score)}</div>
                   </td>
-                  {data.event_ids.map((eventId) => {
-                    const present = host.cells[String(eventId)];
+                  {(data.columns || data.event_ids.map((eventId) => ({ key: String(eventId), event_id: eventId, channel: "" }))).map((column) => {
+                    const present = host.cells[column.key];
                     return (
                       <td
-                        key={`${host.host_id}-${eventId}`}
+                        key={`${host.host_id}-${column.key}`}
                         className={`border-b border-paper-100 px-2 py-2 text-center dark:border-ink-800 ${
                           present
                             ? "bg-emerald-100/80 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100"

@@ -16,7 +16,7 @@
 ```bash
 git clone https://github.com/TaskMaster329/windows-event-baseline.git
 cd windows-event-baseline
-git checkout v1.7.1   # или нужный тег
+git checkout v1.7.2   # или нужный тег
 
 # Только образы WEBA (+ postgres/nginx). Docker на целевом хосте уже есть.
 ./scripts/build-offline-deb.sh
@@ -38,7 +38,7 @@ WEBA_BUNDLE_DOCKER=1 WEBA_DOCKER_DISTRO=debian WEBA_DOCKER_CODENAME=bookworm \
 
 ```bash
 # скопировать .deb любым офлайн-каналом (USB, scp из DMZ, …)
-sudo dpkg -i weba_1.7.1_amd64.deb
+sudo dpkg -i weba_1.7.2_amd64.deb
 ```
 
 `postinst`:

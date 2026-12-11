@@ -150,10 +150,10 @@ export default function AnalysisPage() {
               <thead>
                 <tr>
                   <th>Event ID</th>
+                  <th>Channel</th>
                   <th>Name</th>
                   <th>Severity</th>
                   <th>Status</th>
-                  <th>Channel</th>
                   <th>Details</th>
                 </tr>
               </thead>
@@ -166,6 +166,7 @@ export default function AnalysisPage() {
                     }
                   >
                     <td className="font-mono">{item.event_id}</td>
+                    <td>{item.channel || "—"}</td>
                     <td>{item.name}</td>
                     <td>
                       <span className={`badge ${severityClass[item.severity] || ""}`}>{item.severity || "—"}</span>
@@ -173,7 +174,6 @@ export default function AnalysisPage() {
                     <td>
                       <span className={`badge ${statusClass[item.status] || ""}`}>{item.status}</span>
                     </td>
-                    <td>{item.channel || "—"}</td>
                     <td className="max-w-md">
                       <div className="text-ink-600 dark:text-paper-300">{item.absence_impact || item.description}</div>
                       {item.audit_recommendation && <div className="mt-1 text-xs">{item.audit_recommendation}</div>}
@@ -224,7 +224,8 @@ export default function AnalysisPage() {
                   <ul className="space-y-1 text-sm">
                     {(items || []).slice(0, 20).map((item: any, index: number) => (
                       <li key={`${title}-${index}`}>
-                        <span className="font-mono">{item.event_id}</span> {item.name || ""}
+                        <span className="font-mono">{item.event_id}</span>
+                        {item.channel ? <span className="text-ink-600"> {item.channel}</span> : null} {item.name || ""}
                       </li>
                     ))}
                     {!(items || []).length && <li className="text-ink-600">Нет</li>}

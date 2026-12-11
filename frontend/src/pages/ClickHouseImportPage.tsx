@@ -323,15 +323,17 @@ export default function ClickHouseImportPage() {
                   <thead>
                     <tr className="text-ink-600 dark:text-paper-300">
                       <th className="py-1 pr-3 font-medium">Event ID</th>
+                      <th className="py-1 pr-3 font-medium">Канал</th>
                       <th className="py-1 pr-3 font-medium">Всего</th>
                       <th className="py-1 pr-3 font-medium">Нормализовано</th>
                       <th className="py-1 font-medium">Ненормализовано</th>
                     </tr>
                   </thead>
                   <tbody className="font-mono">
-                    {events.map((row: { event_id: number; total: number; parsed?: number; not_parsed?: number; normalized?: boolean }) => (
-                      <tr key={row.event_id} className={row.normalized === false ? "text-amber-800 dark:text-amber-200" : ""}>
+                    {events.map((row: { event_id: number; channel?: string; total: number; parsed?: number; not_parsed?: number; normalized?: boolean }) => (
+                      <tr key={`${row.event_id}-${row.channel || ""}`} className={row.normalized === false ? "text-amber-800 dark:text-amber-200" : ""}>
                         <td className="py-0.5 pr-3">{row.event_id}</td>
+                        <td className="py-0.5 pr-3">{row.channel || "—"}</td>
                         <td className="py-0.5 pr-3">{Number(row.total).toLocaleString("ru-RU")}</td>
                         <td className="py-0.5 pr-3">{Number(row.parsed || 0).toLocaleString("ru-RU")}</td>
                         <td className="py-0.5">{Number(row.not_parsed || 0).toLocaleString("ru-RU")}</td>

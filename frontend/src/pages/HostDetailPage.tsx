@@ -136,6 +136,7 @@ export default function HostDetailPage() {
             {(host.current_issues || []).map((item: any, index: number) => (
               <div key={`${item.event_id}-${index}`} className="flex flex-wrap gap-2 border-b border-paper-100 py-2 text-sm dark:border-ink-800">
                 <span className="font-mono">{item.event_id}</span>
+                <span className="text-ink-600 dark:text-paper-300">{item.channel || "—"}</span>
                 <span>{item.name}</span>
                 <span className={`badge ${severityClass[item.severity] || ""}`}>{item.severity}</span>
               </div>

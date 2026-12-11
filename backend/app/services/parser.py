@@ -44,7 +44,14 @@ _EVENT_HEADERS = (
     "wineventid",
 )
 _ID_HEADER = "id"
-_CHANNEL_HEADERS = ("channel", "logname", "eventlog", "log")
+_CHANNEL_HEADERS = (
+    "channel",
+    "logname",
+    "eventlog",
+    "log",
+    "eventsourcewindowseventchannel",
+    "windowseventchannel",
+)
 _PROVIDER_HEADERS = ("provider", "providername", "eventsource", "source")
 # Avoid treating SIEM "event_source" alone as the Event ID column.
 _EVENT_ID_SUFFIXES = ("eventid", "eventidentifier", "windowseventeventid")

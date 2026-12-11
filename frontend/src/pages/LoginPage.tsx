@@ -15,15 +15,19 @@ export default function LoginPage() {
     return <Navigate to="/" replace />;
   }
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Read the DOM values so Bitwarden autofill is sent even if React state did not catch the fill.
+    const data = new FormData(e.currentTarget);
+    const emailValue = String(data.get("username") || email).trim();
+    const passwordValue = String(data.get("password") || password);
     setError("");
     setBusy(true);
     try {
       const result = await api("/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: emailValue, password: passwordValue }),
       });
       setPassword("");
       const firstOrg = result.organizations?.[0]?.id as string | undefined;
@@ -71,11 +75,10 @@ export default function LoginPage() {
         <form
           className="animate-fade-up rounded-2xl border border-white/10 bg-white/95 p-7 text-ink-900 shadow-lift backdrop-blur-md dark:bg-ink-900/90 dark:text-paper-100"
           style={{ animationDelay: "80ms" }}
+          method="post"
+          action="/login"
           onSubmit={onSubmit}
-          autoComplete="off"
-          data-lpignore="true"
-          data-1p-ignore="true"
-          data-bwignore="true"
+          autoComplete="on"
         >
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             <img src="/logo-64.png" alt="" className="h-11 w-11 rounded-xl" />
@@ -92,19 +95,15 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {/* Hidden decoys reduce aggressive browser/password-manager autofill into real fields. */}
-          <input type="text" name="username" autoComplete="username" className="hidden" tabIndex={-1} aria-hidden="true" />
-          <input type="password" name="password" autoComplete="current-password" className="hidden" tabIndex={-1} aria-hidden="true" />
-
           <div className="mt-6 space-y-4">
-            <label className="block text-sm font-medium">
+            <label className="block text-sm font-medium" htmlFor="username">
               Email
               <input
+                id="username"
                 className="input mt-1.5"
-                type="text"
-                name="weba-login-id"
-                inputMode="email"
-                autoComplete="off"
+                type="email"
+                name="username"
+                autoComplete="username"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -113,13 +112,14 @@ export default function LoginPage() {
                 onChange={(e) => setEmail(e.target.value)}
               />
             </label>
-            <label className="block text-sm font-medium">
+            <label className="block text-sm font-medium" htmlFor="password">
               Пароль
               <input
+                id="password"
                 className="input mt-1.5"
                 type="password"
-                name="weba-login-secret"
-                autoComplete="new-password"
+                name="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

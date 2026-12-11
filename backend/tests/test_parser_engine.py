@@ -35,6 +35,19 @@ def test_siem_event_source_windows_event_event_id_column():
     assert "event_source_windows_event_event_id" in result.headers
 
 
+def test_siem_channel_column_keeps_same_event_id_apart():
+    data = (
+        "event_source_windows_event_event_id,event_source_windows_event_channel\n"
+        "4624,Security\n"
+        "4624,System\n"
+    ).encode("utf-8")
+    result = parse_csv(data)
+    assert [(item.event_id, item.channel) for item in result.detected] == [
+        (4624, "Security"),
+        (4624, "System"),
+    ]
+
+
 def test_compliance_score_weights_and_zero_division():
     reqs = [
         Requirement(4624, "Security", "", "logon", "critical", True, True),

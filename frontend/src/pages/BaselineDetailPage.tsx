@@ -107,6 +107,7 @@ export default function BaselineDetailPage() {
           <thead className="bg-paper-100/80 text-left dark:bg-ink-800">
             <tr>
               <th className="px-3 py-2">Event ID</th>
+              <th className="px-3 py-2">Channel</th>
               <th className="px-3 py-2">Name</th>
               <th className="px-3 py-2">Severity</th>
               <th className="px-3 py-2">Mandatory</th>
@@ -118,6 +119,7 @@ export default function BaselineDetailPage() {
             {profile.requirements.map((item: any) => (
               <tr key={item.id} className="border-t border-paper-200 dark:border-ink-700">
                 <td className="px-3 py-2 font-mono">{item.event_id}</td>
+                <td className="px-3 py-2">{item.channel || "—"}</td>
                 <td className="px-3 py-2">{item.name}</td>
                 <td className="px-3 py-2">
                   <select

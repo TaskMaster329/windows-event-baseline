@@ -6,6 +6,8 @@ database and table names come from settings and must be plain identifiers.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import re
 from typing import Any
@@ -22,6 +24,7 @@ logger = logging.getLogger("weba.clickhouse")
 
 CLICKHOUSE_SETTING_KEY = "clickhouse"
 EVENT_ID_FIELD = "event_source_windows_event_event_id"
+CHANNEL_FIELD = "event_source_windows_event_channel"
 DEFAULT_DATABASE = "siem"
 DEFAULT_TABLE = "events"
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -60,13 +63,14 @@ def build_events_sql(database: str, table: str) -> str:
     return (
         "SELECT\n"
         f"    {EVENT_ID_FIELD},\n"
+        f"    {CHANNEL_FIELD},\n"
         "    count() AS total,\n"
         "    countIf(parsinginfo_isparsed = 1) AS parsed,\n"
         "    countIf(parsinginfo_isparsed = 0) AS not_parsed\n"
         f"FROM {db_name}.{table_name}\n"
         "WHERE eventsource_ipv4 = {ip:String}\n"
         "  AND receive_timestamp >= now() - INTERVAL {days:UInt16} DAY\n"
-        f"GROUP BY {EVENT_ID_FIELD}\n"
+        f"GROUP BY {EVENT_ID_FIELD}, {CHANNEL_FIELD}\n"
         "ORDER BY total DESC\n"
         "LIMIT 200\n"
         "FORMAT JSON"
@@ -184,7 +188,7 @@ def parse_event_rows(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
         raise ValueError("Неожиданный ответ ClickHouse: поле data не является массивом.")
     events: list[dict[str, Any]] = []
-    seen: set[int] = set()
+    seen: set[tuple[int, str]] = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -198,13 +202,17 @@ def parse_event_rows(payload: Any) -> list[dict[str, Any]]:
             not_parsed = int(row.get("not_parsed") or 0)
         except (TypeError, ValueError):
             continue
-        if event_id in seen:
+        channel = str(row.get(CHANNEL_FIELD) or "").strip()
+        key = (event_id, channel)
+        if key in seen:
             continue
-        seen.add(event_id)
+        seen.add(key)
         # parsinginfo_isparsed = 0 means the event was not normalized.
+        # The same Event ID can exist in more than one channel.
         events.append(
             {
                 "event_id": event_id,
+                "channel": channel,
                 "total": total,
                 "parsed": parsed,
                 "not_parsed": not_parsed,
@@ -212,6 +220,16 @@ def parse_event_rows(payload: Any) -> list[dict[str, Any]]:
             }
         )
     return events
+
+
+def events_to_csv_bytes(events: list[dict[str, Any]]) -> bytes:
+    """CSV the analyzer already understands: Event ID plus channel, one row per pair."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([EVENT_ID_FIELD, CHANNEL_FIELD])
+    for item in events:
+        writer.writerow([int(item["event_id"]), str(item.get("channel") or "")])
+    return buf.getvalue().encode("utf-8")
 
 
 def last_clickhouse_debug() -> dict[str, Any]:

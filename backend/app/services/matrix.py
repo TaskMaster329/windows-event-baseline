@@ -22,22 +22,24 @@ def build_org_matrix(db: Session, organization_id: str) -> dict:
         ).all()
     )
 
-    event_ids: set[int] = set()
+    columns: dict[str, dict] = {}
     rows: list[dict] = []
 
     for host in hosts:
         latest = sorted(host.runs, key=lambda run: run.version_number, reverse=True)
         run = latest[0] if latest else None
+        present: set[str] = set()
         detected_ids: list[int] = []
         if run and run.snapshot and isinstance(run.snapshot.detected, list):
-            detected_ids = sorted(
-                {
-                    int(item["event_id"])
-                    for item in run.snapshot.detected
-                    if isinstance(item, dict) and item.get("event_id") is not None
-                }
-            )
-        event_ids.update(detected_ids)
+            for item in run.snapshot.detected:
+                if not isinstance(item, dict) or item.get("event_id") is None:
+                    continue
+                event_id = int(item["event_id"])
+                channel = str(item.get("channel") or "")
+                key = f"{event_id}|{channel}"
+                present.add(key)
+                detected_ids.append(event_id)
+                columns.setdefault(key, {"key": key, "event_id": event_id, "channel": channel})
         host_payload = serialize_host(host)
         rows.append(
             {
@@ -47,26 +49,27 @@ def build_org_matrix(db: Session, organization_id: str) -> dict:
                 "version_number": run.version_number if run else None,
                 "compliance_score": run.compliance_score if run else None,
                 "compliance_status": host_payload.get("compliance_status"),
-                "detected_event_ids": detected_ids,
-                "present_set": set(detected_ids),
+                "detected_event_ids": sorted(set(detected_ids)),
+                "present_set": present,
             }
         )
 
-    ordered_ids = sorted(event_ids)
+    ordered = sorted(columns.values(), key=lambda item: (item["event_id"], item["channel"]))
     hosts_out = []
     for row in rows:
         present = row.pop("present_set")
         hosts_out.append(
             {
-                **{k: v for k, v in row.items() if k != "present_set"},
-                "cells": {str(event_id): (event_id in present) for event_id in ordered_ids},
+                **row,
+                "cells": {item["key"]: item["key"] in present for item in ordered},
             }
         )
 
     return {
         "organization_id": organization_id,
-        "event_ids": ordered_ids,
+        "event_ids": sorted({item["event_id"] for item in ordered}),
+        "columns": ordered,
         "hosts": hosts_out,
         "host_count": len(hosts_out),
-        "event_count": len(ordered_ids),
+        "event_count": len(ordered),
     }
