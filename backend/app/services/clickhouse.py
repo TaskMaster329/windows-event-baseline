@@ -60,12 +60,15 @@ def build_events_sql(database: str, table: str) -> str:
     return (
         "SELECT\n"
         f"    {EVENT_ID_FIELD},\n"
-        "    count() AS total\n"
+        "    count() AS total,\n"
+        "    countIf(parsinginfo_isparsed = 1) AS parsed,\n"
+        "    countIf(parsinginfo_isparsed = 0) AS not_parsed\n"
         f"FROM {db_name}.{table_name}\n"
         "WHERE eventsource_ipv4 = {ip:String}\n"
-        "  AND receive_timestamp > now() - toIntervalDay({days:UInt16})\n"
+        "  AND receive_timestamp >= now() - INTERVAL {days:UInt16} DAY\n"
         f"GROUP BY {EVENT_ID_FIELD}\n"
         "ORDER BY total DESC\n"
+        "LIMIT 200\n"
         "FORMAT JSON"
     )
 
@@ -172,7 +175,7 @@ def save_clickhouse_config(
     return public_clickhouse_config(db)
 
 
-def parse_event_rows(payload: Any) -> list[dict[str, int]]:
+def parse_event_rows(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(payload, dict):
         raise ValueError("Неожиданный ответ ClickHouse: ожидался JSON-объект.")
     rows = payload.get("data")
@@ -180,7 +183,7 @@ def parse_event_rows(payload: Any) -> list[dict[str, int]]:
         return []
     if not isinstance(rows, list):
         raise ValueError("Неожиданный ответ ClickHouse: поле data не является массивом.")
-    events: list[dict[str, int]] = []
+    events: list[dict[str, Any]] = []
     seen: set[int] = set()
     for row in rows:
         if not isinstance(row, dict):
@@ -191,12 +194,23 @@ def parse_event_rows(payload: Any) -> list[dict[str, int]]:
         try:
             event_id = int(raw_id)
             total = int(row.get("total") or 0)
+            parsed = int(row.get("parsed") or 0)
+            not_parsed = int(row.get("not_parsed") or 0)
         except (TypeError, ValueError):
             continue
         if event_id in seen:
             continue
         seen.add(event_id)
-        events.append({"event_id": event_id, "total": total})
+        # parsinginfo_isparsed = 0 means the event was not normalized.
+        events.append(
+            {
+                "event_id": event_id,
+                "total": total,
+                "parsed": parsed,
+                "not_parsed": not_parsed,
+                "normalized": not_parsed == 0,
+            }
+        )
     return events
 
 

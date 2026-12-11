@@ -290,8 +290,10 @@ export default function SystemSettingsPage() {
         <div>
           <h2 className="font-medium">ClickHouse</h2>
           <p className="mt-1 text-sm text-ink-600 dark:text-paper-300">
-            Прямой запрос к <span className="font-mono">siem.events</span>: Event ID и count() по{" "}
-            <span className="font-mono">eventsource_ipv4</span> за N дней. Пользователь в ClickHouse — только SELECT.
+            Прямой запрос к <span className="font-mono">siem.events</span>: Event ID, count() и{" "}
+            <span className="font-mono">parsinginfo_isparsed</span> по <span className="font-mono">eventsource_ipv4</span>{" "}
+            за N дней. <span className="font-mono">false</span> — событие ненормализовано. Пользователь в ClickHouse —
+            только SELECT.
           </p>
           <div className="mt-2 text-xs">
             Статус:{" "}

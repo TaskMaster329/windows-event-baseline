@@ -1,0 +1,37 @@
+---
+description: On every WEBA release, build the air-gap .deb and attach it to the GitHub release
+alwaysApply: true
+---
+
+# Offline deb on every update
+
+Whenever you publish a WEBA version (version bump, tag, `gh release`, or the user asks to update / выпустить / запушить версию), the update is not done until `weba_<version>_amd64.deb` is attached to that GitHub release.
+
+Do this after the tag is on `origin`. Do not build a deb for an unreleased local edit.
+
+## Where to build
+
+This Windows machine has no Docker. Do not install Docker Desktop or WSL for the build.
+
+Build on the user's Ubuntu host `10.10.65.8` as `sladmin` over SSH (password auth). Docker Engine is already installed; run the build with `sg docker`. Never write the SSH password, GitHub token, or ClickHouse password into the repo, the rule, or commit messages. If SSH fails, ask the user. Do not start a local Docker install.
+
+## Steps
+
+1. Read `VERSION`. Tag is `v<VERSION>`.
+2. On the host, clone that tag into `~/weba-build` (depth 1). `chmod +x scripts/*.sh`.
+3. Build the full air-gap package, including Docker Engine debs:
+
+```bash
+export WEBA_BUNDLE_DOCKER=1 WEBA_DOCKER_DISTRO=ubuntu WEBA_DOCKER_CODENAME=jammy
+export DOCKER_BUILDKIT=1 COMPOSE_PARALLEL_LIMIT=1
+sg docker -c './scripts/build-offline-deb.sh'
+```
+
+4. Download `dist/weba_<VERSION>_amd64.deb` and upload it:
+
+```bash
+gh release upload v<VERSION> weba_<VERSION>_amd64.deb --clobber
+```
+
+5. Remove `~/weba-build` on the host. Do not commit the `.deb`.
+6. Reply with the release asset URL.

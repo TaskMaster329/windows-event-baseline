@@ -29,6 +29,8 @@ def test_events_sql_uses_parameters():
     assert "FROM siem.events" in sql
     assert "{ip:String}" in sql
     assert "{days:UInt16}" in sql
+    assert "parsinginfo_isparsed = 0" in sql
+    assert "LIMIT 200" in sql
     assert "10.11.20.1" not in sql
     assert "FORMAT JSON" in sql
 
@@ -57,14 +59,14 @@ def test_request_keeps_secret_out_of_url_and_sql():
 def test_parse_event_rows_and_empty():
     payload = {
         "data": [
-            {"event_source_windows_event_event_id": 4624, "total": "15"},
-            {"event_source_windows_event_event_id": 1, "total": 3},
-            {"event_source_windows_event_event_id": 4624, "total": 1},
+            {"event_source_windows_event_event_id": 4624, "total": "15", "parsed": "10", "not_parsed": "5"},
+            {"event_source_windows_event_event_id": 1, "total": 3, "parsed": 3, "not_parsed": 0},
+            {"event_source_windows_event_event_id": 4624, "total": 1, "parsed": 1, "not_parsed": 0},
         ]
     }
     assert parse_event_rows(payload) == [
-        {"event_id": 4624, "total": 15},
-        {"event_id": 1, "total": 3},
+        {"event_id": 4624, "total": 15, "parsed": 10, "not_parsed": 5, "normalized": False},
+        {"event_id": 1, "total": 3, "parsed": 3, "not_parsed": 0, "normalized": True},
     ]
     assert parse_event_rows({"data": []}) == []
     assert parse_event_rows({"meta": [], "rows": 0}) == []
