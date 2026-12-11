@@ -80,6 +80,13 @@ from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
 from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
+from app.services.clickhouse import (
+    fetch_event_counts,
+    last_clickhouse_debug,
+    public_clickhouse_config,
+    save_clickhouse_config,
+    test_connection as test_clickhouse_connection,
+)
 from app.services.siem import (
     fetch_event_ids,
     last_siem_debug,
@@ -158,6 +165,29 @@ class SiemQueryBody(BaseModel):
     hostname: str | None = None
     host_ip: str | None = None
     days: int = Field(default=1, ge=1, le=3650)
+    profile_codes: list[str] | None = None
+    os_version: str | None = None
+    description: str | None = None
+    save_host_ip: bool = True
+
+
+class ClickHouseSettingsBody(BaseModel):
+    base_url: str | None = None
+    username: str | None = None
+    password: str | None = None
+    database: str | None = None
+    table: str | None = None
+    verify_tls: bool | None = None
+    default_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ClickHouseQueryBody(BaseModel):
+    """Pull Event IDs from ClickHouse. User fields: host_ip, days."""
+
+    host_id: str | None = None
+    hostname: str | None = None
+    host_ip: str | None = None
+    days: int = Field(default=7, ge=1, le=3650)
     profile_codes: list[str] | None = None
     os_version: str | None = None
     description: str | None = None
@@ -1003,6 +1033,154 @@ def siem_analyze(
     return payload
 
 
+@router.get("/settings/clickhouse")
+def clickhouse_settings_get(
+    ctx: AuthContext = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return public_clickhouse_config(db)
+
+
+@router.put("/settings/clickhouse")
+def clickhouse_settings_put(
+    body: ClickHouseSettingsBody,
+    ctx: AuthContext = Depends(require_permission("settings.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        result = save_clickhouse_config(
+            db,
+            base_url=body.base_url,
+            username=body.username,
+            password=body.password,
+            database=body.database,
+            table=body.table,
+            verify_tls=body.verify_tls,
+            default_days=body.default_days,
+        )
+    except ValueError as exc:
+        raise _err(exc) from exc
+    write_audit(
+        db,
+        "clickhouse.settings_updated",
+        entity_type="application",
+        details={"configured": result.get("configured"), "database": result.get("database"), "table": result.get("table")},
+    )
+    db.commit()
+    return result
+
+
+@router.post("/clickhouse/test")
+def clickhouse_test(
+    ctx: AuthContext = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return test_clickhouse_connection(db)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "debug": last_clickhouse_debug()},
+        ) from exc
+
+
+def _clickhouse_host_ip(body: ClickHouseQueryBody, host: Host | None) -> str:
+    host_ip = body.host_ip or (host.siem_host_ip if host else None)
+    if not host_ip:
+        raise HTTPException(400, "Укажите HOST_IP (поле host_ip или IP хоста в SIEM/ClickHouse).")
+    return host_ip
+
+
+@router.post("/clickhouse/preview")
+def clickhouse_preview(
+    body: ClickHouseQueryBody,
+    ctx: AuthContext = Depends(require_permission("upload.run")),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = None
+    if body.host_id:
+        host = _get_org_host(db, ctx.organization_id, body.host_id)
+    try:
+        result = fetch_event_counts(db, host_ip=_clickhouse_host_ip(body, host), days=body.days)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "debug": last_clickhouse_debug()},
+        ) from exc
+    result["host_id"] = host.id if host else None
+    result["hostname"] = host.hostname if host else body.hostname
+    return result
+
+
+@router.post("/clickhouse/analyze")
+def clickhouse_analyze(
+    body: ClickHouseQueryBody,
+    ctx: AuthContext = Depends(require_permission("upload.run")),
+    db: Session = Depends(get_db),
+) -> dict:
+    host = None
+    if body.host_id:
+        host = _get_org_host(
+            db,
+            ctx.organization_id,
+            body.host_id,
+            selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
+        )
+    hostname = (body.hostname or (host.hostname if host else "")).strip()
+    if not hostname:
+        raise HTTPException(400, "Укажите host_id или hostname.")
+    if body.profile_codes:
+        codes = [c.strip() for c in body.profile_codes if c and c.strip()]
+    elif host:
+        codes = [a.profile.code for a in host.assignments if a.profile]
+    else:
+        codes = []
+    if not codes:
+        raise HTTPException(400, "Нужен хотя бы один Baseline-профиль.")
+
+    try:
+        ip = validate_host_ip(_clickhouse_host_ip(body, host))
+        days = validate_days(body.days)
+        pulled = fetch_event_counts(db, host_ip=ip, days=days)
+        if not pulled["event_ids"]:
+            raise ValueError("ClickHouse не вернул ни одного Event ID.")
+        if body.save_host_ip and host is not None:
+            host.siem_host_ip = ip
+            db.flush()
+        safe_ip = ip.replace(":", "-")
+        run = run_analysis_from_event_ids(
+            db,
+            hostname=hostname,
+            profile_codes=codes,
+            event_ids=pulled["event_ids"],
+            source_label=f"clickhouse-{safe_ip}-{days}d.csv",
+            os_version=body.os_version or (host.os_version if host else None),
+            description=body.description,
+            organization_id=ctx.organization_id,
+        )
+        if body.save_host_ip:
+            created = db.get(Host, run.host_id)
+            if created is not None and created.siem_host_ip != ip:
+                created.siem_host_ip = ip
+                db.commit()
+                db.refresh(run)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "debug": last_clickhouse_debug()},
+        ) from exc
+
+    payload = serialize_run(run)
+    payload["clickhouse"] = {
+        "host_ip": pulled["host_ip"],
+        "days": pulled["days"],
+        "query": pulled["query"],
+        "event_count": pulled["count"],
+        "debug": pulled.get("debug"),
+    }
+    return payload
+
+
 @router.get("/analyses")
 def list_analyses(
     host_id: str | None = None,
@@ -1476,6 +1654,7 @@ def settings_view(
         "auth_mode": settings.auth_mode,
         "catalog_notice": CATALOG_NOTICE,
         "siem": public_siem_config(db),
+        "clickhouse": public_clickhouse_config(db),
         "organization": {
             "id": ctx.organization.id,
             "name": ctx.organization.name,

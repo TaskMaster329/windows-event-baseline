@@ -152,9 +152,14 @@ export default function UploadPage() {
             Пошаговый мастер: хост → профили → файлы → проверка → анализ. Несколько CSV объединяются в один анализ.
           </p>
         </div>
-        <Link className="btn-ghost" to={hostId ? `/siem?host=${hostId}` : "/siem"}>
-          Вместо CSV — из SIEM
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link className="btn-ghost" to={hostId ? `/siem?host=${hostId}` : "/siem"}>
+            Из SIEM
+          </Link>
+          <Link className="btn-ghost" to={hostId ? `/clickhouse?host=${hostId}` : "/clickhouse"}>
+            Из ClickHouse
+          </Link>
+        </div>
       </div>
 
       <div className="wizard-steps">

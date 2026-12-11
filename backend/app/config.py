@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://weba:weba@postgres:5432/weba"
     data_dir: str = "data"
     backup_dir: str = "backups"
-    app_version: str = "1.6.0"
+    app_version: str = "1.7.0"
     github_repo: str = ""
     github_token: str = ""
     updater_url: str = "http://updater:8090"
@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     siem_token: str = ""
     siem_verify_tls: bool = False
     siem_default_days: int = 1
+    # Optional ClickHouse HTTP defaults (UI/settings can override).
+    clickhouse_url: str = ""
+    clickhouse_user: str = ""
+    clickhouse_password: str = ""
+    clickhouse_database: str = "siem"
+    clickhouse_table: str = "events"
+    clickhouse_verify_tls: bool = False
+    clickhouse_default_days: int = 7
 
 
 @lru_cache

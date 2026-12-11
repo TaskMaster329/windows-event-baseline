@@ -6,6 +6,7 @@ import HostsPage from "./pages/HostsPage";
 import HostDetailPage from "./pages/HostDetailPage";
 import UploadPage from "./pages/UploadPage";
 import SiemImportPage from "./pages/SiemImportPage";
+import ClickHouseImportPage from "./pages/ClickHouseImportPage";
 import HistoryPage from "./pages/HistoryPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import BaselinesPage from "./pages/BaselinesPage";
@@ -58,6 +59,7 @@ export default function App() {
               <Route path="/oac" element={<RequirePerm perm="analyses.read"><OacCompliancePage /></RequirePerm>} />
               <Route path="/upload" element={<RequirePerm perm="upload.run"><UploadPage /></RequirePerm>} />
               <Route path="/siem" element={<RequirePerm perm="upload.run"><SiemImportPage /></RequirePerm>} />
+              <Route path="/clickhouse" element={<RequirePerm perm="upload.run"><ClickHouseImportPage /></RequirePerm>} />
               <Route path="/history" element={<RequirePerm perm="analyses.read"><HistoryPage /></RequirePerm>} />
               <Route path="/analyses/:id" element={<RequirePerm perm="analyses.read"><AnalysisPage /></RequirePerm>} />
               <Route path="/baselines" element={<RequirePerm perm="baselines.read"><BaselinesPage /></RequirePerm>} />

@@ -39,6 +39,20 @@ def test_parse_event_ids_sample_payload():
     assert parse_event_ids(payload) == [1, 4624]
 
 
+def test_parse_event_ids_empty_aggregated_omits_data():
+    # Live SIEM: HTTP 200, meta.type=aggregated, no data key when nothing matched.
+    payload = {
+        "message": "",
+        "meta": {
+            "type": "aggregated",
+            "columns": [{"name": "event_source_windows_event_event_id", "type": "UInt32"}],
+            "dimensions": ["event_source_windows_event_event_id"],
+        },
+    }
+    assert parse_event_ids(payload) == []
+    assert parse_event_ids({"data": None, "message": "", "meta": {"type": "aggregated"}}) == []
+
+
 def test_event_ids_to_csv_bytes_roundtrip_header():
     raw = event_ids_to_csv_bytes([4688, 22]).decode("utf-8")
     assert raw.splitlines()[0] == "event_source_windows_event_event_id"

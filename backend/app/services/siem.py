@@ -163,9 +163,12 @@ def save_siem_config(db: Session, *, base_url: str | None = None, token: str | N
 def parse_event_ids(payload: Any) -> list[int]:
     if not isinstance(payload, dict):
         raise ValueError("Неожиданный ответ SIEM: ожидался JSON-объект.")
+    # Aggregated KQL with zero groups omits `data` (or sends null) and still returns HTTP 200.
+    if "data" not in payload or payload.get("data") is None:
+        return []
     rows = payload.get("data")
     if not isinstance(rows, list):
-        raise ValueError("Неожиданный ответ SIEM: нет массива data.")
+        raise ValueError("Неожиданный ответ SIEM: поле data не является массивом.")
     ids: set[int] = set()
     for row in rows:
         if not isinstance(row, dict):

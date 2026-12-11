@@ -79,6 +79,9 @@ export default function HostDetailPage() {
           <Link className="btn-ghost" to={`/siem?host=${host.id}`}>
             Из SIEM
           </Link>
+          <Link className="btn-ghost" to={`/clickhouse?host=${host.id}`}>
+            Из ClickHouse
+          </Link>
           <Link className="btn-primary" to={`/upload?host=${host.id}`}>
             Загрузить CSV
           </Link>
