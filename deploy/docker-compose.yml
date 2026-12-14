@@ -49,6 +49,7 @@ services:
       CLICKHOUSE_TABLE: ${CLICKHOUSE_TABLE:-events}
       CLICKHOUSE_VERIFY_TLS: ${CLICKHOUSE_VERIFY_TLS:-false}
       CLICKHOUSE_DEFAULT_DAYS: ${CLICKHOUSE_DEFAULT_DAYS:-7}
+      CLICKHOUSE_TENANT_ID: ${CLICKHOUSE_TENANT_ID:-}
     volumes:
       - ../data:/data
       - ../backups:/backups

@@ -33,6 +33,7 @@ export default function SystemSettingsPage() {
   const [chTable, setChTable] = useState("events");
   const [chDays, setChDays] = useState(7);
   const [chVerify, setChVerify] = useState(false);
+  const [chTenant, setChTenant] = useState("");
 
   const load = () =>
     api("/settings")
@@ -51,6 +52,7 @@ export default function SystemSettingsPage() {
         setChTable(ch.table || "events");
         setChDays(ch.default_days || 7);
         setChVerify(Boolean(ch.verify_tls));
+        setChTenant(ch.tenant_id || "");
         setChPassword("");
       })
       .catch((err) => setError(err.message));
@@ -102,6 +104,7 @@ export default function SystemSettingsPage() {
         table: chTable.trim() || "events",
         verify_tls: chVerify,
         default_days: Number(chDays) || 7,
+        tenant_id: chTenant.trim(),
       };
       if (chPassword) body.password = chPassword;
       const result = await api("/settings/clickhouse", {
@@ -303,6 +306,7 @@ export default function SystemSettingsPage() {
               <span className="text-amber-700">не настроено</span>
             )}
             {clickhouse.password_set ? " · пароль задан" : " · пароль не задан"}
+            {clickhouse.tenant_id ? " · tenant задан" : " · tenant не задан"}
           </div>
         </div>
 
@@ -355,6 +359,16 @@ export default function SystemSettingsPage() {
               value={chTable}
               onChange={(e) => setChTable(e.target.value)}
               disabled={!can("settings.write")}
+            />
+          </label>
+          <label className="text-sm md:col-span-2">
+            Tenant ID <span className="text-ink-600">(один раз; перед SELECT выполняется SET SL_tenant_id)</span>
+            <input
+              className="input mt-1 font-mono"
+              value={chTenant}
+              onChange={(e) => setChTenant(e.target.value)}
+              disabled={!can("settings.write")}
+              autoComplete="off"
             />
           </label>
           <label className="text-sm">

@@ -10,6 +10,7 @@ import csv
 import io
 import logging
 import re
+import uuid
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -25,11 +26,25 @@ logger = logging.getLogger("weba.clickhouse")
 CLICKHOUSE_SETTING_KEY = "clickhouse"
 EVENT_ID_FIELD = "event_source_windows_event_event_id"
 CHANNEL_FIELD = "event_source_windows_event_channel"
+TENANT_SETTING = "SL_tenant_id"
 DEFAULT_DATABASE = "siem"
 DEFAULT_TABLE = "events"
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 _LAST_DEBUG: dict[str, Any] = {}
+
+
+def validate_tenant_id(value: str) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if len(raw) > 128 or any(ord(char) < 32 or char in "';\\\"`" for char in raw):
+        raise ValueError("Tenant ID: до 128 символов, без кавычек, точки с запятой и перевода строки.")
+    return raw
+
+
+def tenant_set_sql() -> str:
+    return f"SET {TENANT_SETTING} = {{tenant:String}}"
 
 
 def validate_identifier(value: str, *, label: str) -> str:
@@ -87,6 +102,7 @@ def default_clickhouse_config() -> dict[str, Any]:
         "table": getattr(settings, "clickhouse_table", None) or DEFAULT_TABLE,
         "verify_tls": bool(getattr(settings, "clickhouse_verify_tls", False)),
         "default_days": int(getattr(settings, "clickhouse_default_days", 7) or 7),
+        "tenant_id": validate_tenant_id(getattr(settings, "clickhouse_tenant_id", None) or ""),
         "configured": False,
     }
 
@@ -112,6 +128,8 @@ def get_clickhouse_config(db: Session) -> dict[str, Any]:
                 cfg["default_days"] = validate_days(stored["default_days"])
             except ValueError:
                 pass
+        if "tenant_id" in stored and stored.get("tenant_id") is not None:
+            cfg["tenant_id"] = validate_tenant_id(str(stored.get("tenant_id") or ""))
     cfg["database"] = validate_identifier(str(cfg.get("database") or DEFAULT_DATABASE), label="База")
     cfg["table"] = validate_identifier(str(cfg.get("table") or DEFAULT_TABLE), label="Таблица")
     cfg["configured"] = bool(cfg["base_url"] and str(cfg["username"]).strip())
@@ -128,6 +146,7 @@ def public_clickhouse_config(db: Session) -> dict[str, Any]:
         "table": cfg["table"],
         "verify_tls": cfg["verify_tls"],
         "default_days": cfg["default_days"],
+        "tenant_id": cfg.get("tenant_id") or "",
         "configured": cfg["configured"],
         "password_set": cfg["password_set"],
     }
@@ -143,6 +162,7 @@ def save_clickhouse_config(
     table: str | None = None,
     verify_tls: bool | None = None,
     default_days: int | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     current = get_clickhouse_config(db)
     if base_url is not None:
@@ -159,6 +179,8 @@ def save_clickhouse_config(
         current["verify_tls"] = bool(verify_tls)
     if default_days is not None:
         current["default_days"] = validate_days(default_days)
+    if tenant_id is not None:
+        current["tenant_id"] = validate_tenant_id(tenant_id)
 
     payload = {
         "base_url": current["base_url"],
@@ -168,6 +190,7 @@ def save_clickhouse_config(
         "table": current["table"],
         "verify_tls": current["verify_tls"],
         "default_days": current["default_days"],
+        "tenant_id": current.get("tenant_id") or "",
     }
     row = db.get(ApplicationSetting, CLICKHOUSE_SETTING_KEY)
     if row is None:
@@ -242,15 +265,25 @@ def _set_debug(payload: dict[str, Any]) -> None:
     logger.warning("ClickHouse debug: %s", payload)
 
 
-def _request_parts(cfg: dict[str, Any], sql: str, params: dict[str, str]) -> tuple[str, dict[str, str], str]:
+def _request_parts(
+    cfg: dict[str, Any],
+    sql: str,
+    params: dict[str, str],
+    *,
+    session_id: str | None = None,
+    readonly: str = "1",
+) -> tuple[str, dict[str, str], str]:
     query = {
         "database": cfg["database"],
-        "readonly": "1",
+        "readonly": readonly,
         "max_execution_time": "30",
         "max_result_rows": "10000",
         "result_overflow_mode": "throw",
         **{f"param_{key}": value for key, value in params.items()},
     }
+    if session_id:
+        query["session_id"] = session_id
+        query["session_timeout"] = "60"
     url = f"{cfg['base_url']}/?{urlencode(query)}"
     headers = {
         "X-ClickHouse-User": cfg["username"],
@@ -261,30 +294,75 @@ def _request_parts(cfg: dict[str, Any], sql: str, params: dict[str, str]) -> tup
     return url, headers, sql
 
 
+def _public_params(params: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in params.items() if key != "tenant"}
+
+
 def _execute(cfg: dict[str, Any], sql: str, params: dict[str, str], *, timeout_sec: float) -> dict[str, Any]:
-    url, headers, body = _request_parts(cfg, sql, params)
-    safe_url = url
+    tenant = validate_tenant_id(str(cfg.get("tenant_id") or ""))
+    # SET is session-scoped. HTTP has no session unless both statements share session_id.
+    # readonly=2 allows SET of settings and still blocks data changes. readonly=1 rejects SET.
+    session_id = uuid.uuid4().hex if tenant else None
+    readonly = "2" if tenant else "1"
+    safe_params = _public_params(params)
     debug_base = {
-        "url": safe_url,
         "method": "POST",
         "database": cfg["database"],
         "table": cfg.get("table"),
         "verify_tls": cfg["verify_tls"],
         "username": cfg["username"],
         "query": sql,
-        "params": params,
+        "params": safe_params,
+        "tenant_set": bool(tenant),
+        "preamble": tenant_set_sql() if tenant else "",
     }
+
+    def fail(url: str, message: str, **extra: Any) -> None:
+        debug = {**debug_base, "url": url, "error": "connection", **extra}
+        _set_debug(debug)
+        raise ValueError(message)
+
     try:
         with httpx.Client(verify=cfg["verify_tls"], timeout=timeout_sec) as client:
-            response = client.post(url, headers=headers, content=body.encode("utf-8"))
+            if tenant:
+                set_url, set_headers, set_sql = _request_parts(
+                    cfg,
+                    tenant_set_sql(),
+                    {"tenant": tenant},
+                    session_id=session_id,
+                    readonly="2",
+                )
+                try:
+                    set_response = client.post(set_url, headers=set_headers, content=set_sql.encode("utf-8"))
+                except httpx.HTTPError as exc:
+                    fail(set_url, f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
+                if set_response.status_code >= 400:
+                    text = set_response.text or ""
+                    debug = {
+                        **debug_base,
+                        "url": set_url,
+                        "status_code": set_response.status_code,
+                        "response_body_preview": text[:2000],
+                    }
+                    _set_debug(debug)
+                    raise ValueError(f"ClickHouse HTTP {set_response.status_code}: {text[:500]}")
+
+            url, headers, body = _request_parts(
+                cfg, sql, params, session_id=session_id, readonly=readonly
+            )
+            try:
+                response = client.post(url, headers=headers, content=body.encode("utf-8"))
+            except httpx.HTTPError as exc:
+                fail(url, f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
+    except ValueError:
+        raise
     except httpx.HTTPError as exc:
-        debug = {**debug_base, "error": "connection", "exception": str(exc)}
-        _set_debug(debug)
-        raise ValueError(f"Ошибка соединения с ClickHouse: {exc}") from exc
+        fail(cfg["base_url"], f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
 
     text = response.text or ""
     debug = {
         **debug_base,
+        "url": url,
         "status_code": response.status_code,
         "response_content_type": response.headers.get("content-type"),
         "response_body_preview": text[:2000],
@@ -337,6 +415,7 @@ def fetch_event_counts(
         "host_ip": ip,
         "days": window,
         "query": sql,
+        "preamble": tenant_set_sql() if cfg.get("tenant_id") else "",
         "params": {"ip": ip, "days": window},
         "events": events,
         "event_ids": [item["event_id"] for item in events],

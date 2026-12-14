@@ -348,6 +348,9 @@ export default function ClickHouseImportPage() {
             ) : (
               <div className="mt-2 text-ink-600 dark:text-paper-300">За это окно событий нет.</div>
             )}
+            {preview.preamble ? (
+              <pre className="mt-2 overflow-auto text-xs text-ink-600 dark:text-paper-300">{preview.preamble}</pre>
+            ) : null}
             <pre className="mt-2 overflow-auto text-xs text-ink-600 dark:text-paper-300">{preview.query}</pre>
           </div>
         )}

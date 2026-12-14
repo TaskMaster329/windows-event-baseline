@@ -139,6 +139,53 @@ class _Client:
         return _Response({"data": [{"event_source_windows_event_event_id": 4688, "total": 4}]})
 
 
+class _RecordingClient:
+    calls: list[tuple[str, bytes]] = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def post(self, url, headers, content):
+        _RecordingClient.calls.append((url, content))
+        if content.startswith(b"SET "):
+            response = _Response({})
+            response.text = ""
+            return response
+        return _Response({"data": [{"event_source_windows_event_event_id": 4688, "total": 4}]})
+
+
+def test_execute_sets_tenant_before_select(monkeypatch):
+    monkeypatch.setattr(httpx, "Client", _RecordingClient)
+    _RecordingClient.calls = []
+    cfg = {
+        "base_url": "http://10.1.2.3:8123",
+        "username": "reader",
+        "password": "",
+        "database": "siem",
+        "table": "events",
+        "verify_tls": False,
+        "tenant_id": "tenant-42",
+    }
+    _execute(cfg, "SELECT 1 FORMAT JSON", {"ip": "10.11.20.1"}, timeout_sec=5)
+    assert len(_RecordingClient.calls) == 2
+    set_url, set_body = _RecordingClient.calls[0]
+    select_url, select_body = _RecordingClient.calls[1]
+    assert set_body.startswith(b"SET SL_tenant_id")
+    assert b"tenant-42" not in set_body
+    assert "param_tenant=tenant-42" in set_url
+    assert "session_id=" in set_url
+    assert "readonly=2" in set_url
+    assert b"SELECT 1" in select_body
+    assert "session_id=" in select_url
+    assert set_url.split("session_id=")[1].split("&")[0] == select_url.split("session_id=")[1].split("&")[0]
+
+
 def test_execute_posts_bound_query(monkeypatch):
     monkeypatch.setattr(httpx, "Client", _Client)
     cfg = {

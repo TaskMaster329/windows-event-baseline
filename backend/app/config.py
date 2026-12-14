@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://weba:weba@postgres:5432/weba"
     data_dir: str = "data"
     backup_dir: str = "backups"
-    app_version: str = "1.7.2"
+    app_version: str = "1.7.3"
     github_repo: str = ""
     github_token: str = ""
     updater_url: str = "http://updater:8090"
@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     clickhouse_table: str = "events"
     clickhouse_verify_tls: bool = False
     clickhouse_default_days: int = 7
+    clickhouse_tenant_id: str = ""
 
 
 @lru_cache
