@@ -1535,7 +1535,7 @@ def list_events(
             continue
         if q:
             needle = q.casefold()
-            blob = f"{item['event_id']} {item['name']} {item['category']} {item['mitre_technique_id'] or ''} {item['channel']}".casefold()
+            blob = f"{item['event_id']} {item['name']} {item['description']} {item['category']} {item['mitre_technique_id'] or ''} {item['channel']}".casefold()
             if needle not in blob:
                 continue
         items.append(item)

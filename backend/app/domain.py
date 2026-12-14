@@ -12,8 +12,9 @@ SEVERITIES = ("critical", "high", "medium", "low")
 STATUSES = ("present", "missing", "unknown", "out_of_baseline", "not_applicable")
 
 CATALOG_NOTICE = (
-    "Каталог — проверенный набор событий для контроля полноты сбора. "
-    "Это не полный перечень всех Windows Event ID."
+    "Каталог содержит события baseline и справочные описания задокументированных Event ID. "
+    "Номер без канала не однозначен: один и тот же Event ID в другом канале — другое событие. "
+    "Незадокументированные и произвольные номера приложений в каталог не подставляются."
 )
 
 ABSENCE_DISCLAIMER = (

@@ -328,3 +328,12 @@ MITRE = [
     ("T1071.004", "DNS", "Command and Control", "Протокол прикладного уровня: DNS.", "Sysmon 22 записывает DNS-запрос процесса, если событие включено конфигурацией.", "https://attack.mitre.org/techniques/T1071/004/"),
     ("T1021", "Remote Services", "Lateral Movement", "Использование удалённых служб.", "4648 показывает попытку входа с явно указанными учётными данными и используется как источник для бокового перемещения.", "https://attack.mitre.org/techniques/T1021/"),
 ]
+
+from app.catalog_reference import reference_events
+
+_catalog_keys = {(item["event_id"], item["channel"], item["provider"]) for item in EVENTS}
+for _item in reference_events():
+    _key = (_item["event_id"], _item["channel"], _item["provider"])
+    if _key not in _catalog_keys:
+        EVENTS.append(_item)
+        _catalog_keys.add(_key)
