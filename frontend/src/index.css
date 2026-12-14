@@ -207,4 +207,21 @@ html.dark body {
     background-size: 48px 48px;
     mask-image: radial-gradient(ellipse at center, black 20%, transparent 75%);
   }
+
+  .query-status-bar {
+    width: 35%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, transparent, #0d9488 45%, #5eead4 55%, transparent);
+    animation: query-status-slide 1.15s ease-in-out infinite;
+  }
+}
+
+@keyframes query-status-slide {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
 }

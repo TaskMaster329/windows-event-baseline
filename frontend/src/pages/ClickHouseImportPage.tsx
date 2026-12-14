@@ -19,6 +19,8 @@ export default function ClickHouseImportPage() {
   const [preview, setPreview] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState<"preview" | "analyze" | null>(null);
+  const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     Promise.all([api("/hosts"), api("/baselines"), api("/settings/clickhouse")])
@@ -47,6 +49,18 @@ export default function ClickHouseImportPage() {
       })
       .catch((err) => setError(err.message));
   }, [params]);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
   function applyExisting(host: any) {
     setHostId(host.id);
@@ -90,6 +104,7 @@ export default function ClickHouseImportPage() {
       return;
     }
     setBusy(true);
+    setJob("preview");
     setError("");
     setPreview(null);
     try {
@@ -108,6 +123,7 @@ export default function ClickHouseImportPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+      setJob(null);
     }
   }
 
@@ -130,6 +146,7 @@ export default function ClickHouseImportPage() {
       return;
     }
     setBusy(true);
+    setJob("analyze");
     setError("");
     try {
       const run = await api("/clickhouse/analyze", {
@@ -142,13 +159,22 @@ export default function ClickHouseImportPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+      setJob(null);
     }
   }
+
+  const queryDetail = source?.tenant_id
+    ? job === "analyze"
+      ? "Сначала SET SL_tenant_id, затем SELECT, затем расчёт baseline."
+      : "Сначала SET SL_tenant_id, затем SELECT по IP и окну в днях."
+    : job === "analyze"
+      ? "SELECT по IP и окну в днях, затем расчёт baseline."
+      : "SELECT по IP и окну в днях.";
 
   const events = preview?.events || [];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className={`mx-auto max-w-3xl space-y-4 ${busy ? "pb-20" : ""}`}>
       <div>
         <h1 className="page-title">Загрузка из ClickHouse</h1>
         <p className="page-subtitle">
@@ -298,10 +324,10 @@ export default function ClickHouseImportPage() {
 
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" disabled={busy || !source?.configured} onClick={runPreview}>
-            Предпросмотр
+            {job === "preview" ? "Запрос…" : "Предпросмотр"}
           </button>
           <button className="btn-primary" type="submit" disabled={busy || !source?.configured}>
-            {busy ? "Запрос…" : "Загрузить и проанализировать"}
+            {job === "analyze" ? "Запрос…" : "Загрузить и проанализировать"}
           </button>
           <Link className="btn-ghost" to="/siem">
             Из SIEM
@@ -355,6 +381,25 @@ export default function ClickHouseImportPage() {
           </div>
         )}
       </form>
+
+      {busy && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-accent/40 bg-white/95 shadow-lift backdrop-blur dark:bg-ink-900/95"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="h-1 overflow-hidden bg-paper-200 dark:bg-ink-700">
+            <div className="query-status-bar" />
+          </div>
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-2.5">
+            <div>
+              <div className="text-sm font-medium">Запрос выполняется в ClickHouse</div>
+              <div className="text-xs text-ink-600 dark:text-paper-300">{queryDetail}</div>
+            </div>
+            <div className="font-mono text-sm tabular-nums text-ink-600 dark:text-paper-300">{elapsed} с</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
