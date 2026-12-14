@@ -87,7 +87,7 @@ def build_events_sql(database: str, table: str) -> str:
         "  AND receive_timestamp >= now() - INTERVAL {days:UInt16} DAY\n"
         f"GROUP BY {EVENT_ID_FIELD}, {CHANNEL_FIELD}\n"
         "ORDER BY total DESC\n"
-        "LIMIT 200\n"
+        "LIMIT 10000\n"
         "FORMAT JSON"
     )
 

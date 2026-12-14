@@ -32,7 +32,7 @@ def test_events_sql_uses_parameters():
     assert "parsinginfo_isparsed = 0" in sql
     assert "event_source_windows_event_channel" in sql
     assert "GROUP BY event_source_windows_event_event_id, event_source_windows_event_channel" in sql
-    assert "LIMIT 200" in sql
+    assert "LIMIT 10000" in sql
     assert "10.11.20.1" not in sql
     assert "FORMAT JSON" in sql
 
