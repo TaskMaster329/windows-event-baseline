@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../auth";
+
+const WEEK_DAYS = 7;
+const PARALLEL_HOSTS = 4;
 
 type Category = {
   id: string;
@@ -13,25 +17,109 @@ type Category = {
   orders?: string[];
 };
 
+function errorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.message === "string") return parsed.message;
+  } catch {
+    /* detail was already plain text */
+  }
+  return raw;
+}
+
 export default function OacCompliancePage() {
+  const { can } = useAuth();
   const [params] = useSearchParams();
   const hostId = params.get("host") || "";
   const runId = params.get("run") || "";
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [bulkNote, setBulkNote] = useState("");
+
+  function compliancePath() {
+    if (runId) return `/oac/compliance/analyses/${runId}`;
+    if (hostId) return `/oac/compliance/hosts/${hostId}`;
+    return "/oac/compliance";
+  }
 
   useEffect(() => {
-    const path = runId
-      ? `/oac/compliance/analyses/${runId}`
-      : hostId
-        ? `/oac/compliance/hosts/${hostId}`
-        : "/oac/compliance";
     setData(null);
     setError("");
-    api(path)
+    api(compliancePath())
       .then(setData)
       .catch((err) => setError(err.message));
   }, [hostId, runId]);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  async function checkAllHosts() {
+    setBusy(true);
+    setBulkNote("");
+    setProgress({ done: 0, total: 0 });
+    try {
+      const hosts = await api<any[]>("/hosts");
+      const ready = hosts.filter((host) => host.siem_host_ip && host.profiles?.length);
+      const skipped = hosts.filter((host) => !host.siem_host_ip || !host.profiles?.length);
+      setProgress({ done: 0, total: ready.length });
+      let cursor = 0;
+      let ok = 0;
+      const failures: string[] = [];
+
+      async function nextHost() {
+        while (cursor < ready.length) {
+          const index = cursor;
+          cursor += 1;
+          const host = ready[index];
+          try {
+            await api("/clickhouse/analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                host_id: host.id,
+                host_ip: host.siem_host_ip,
+                days: WEEK_DAYS,
+                save_host_ip: false,
+              }),
+            });
+            ok += 1;
+          } catch (err) {
+            failures.push(`${host.hostname}: ${errorText(err)}`);
+          } finally {
+            setProgress((prev) => ({ done: prev.done + 1, total: ready.length }));
+          }
+        }
+      }
+
+      const workers = Math.min(PARALLEL_HOSTS, ready.length);
+      if (workers > 0) {
+        await Promise.all(Array.from({ length: workers }, () => nextHost()));
+      }
+      setData(await api(compliancePath()));
+      const skippedText = skipped.length
+        ? ` Пропущены без IP или профиля: ${skipped.map((host: { hostname: string }) => host.hostname).join(", ")}.`
+        : "";
+      const failedText = failures.length ? ` Ошибки: ${failures.join("; ")}.` : "";
+      setBulkNote(`Проверено ${ok} из ${ready.length} за 7 дней.${skippedText}${failedText}`);
+    } catch (err) {
+      setBulkNote(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const hostRows = useMemo(() => data?.hosts || [], [data]);
   const categories: Category[] = useMemo(() => {
@@ -50,7 +138,7 @@ export default function OacCompliancePage() {
   const score = data.average_score ?? data.score;
 
   return (
-    <div className="space-y-6">
+    <div className={`space-y-6 ${busy ? "pb-24" : ""}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">Соответствие Приказам ОАЦ</h1>
@@ -60,6 +148,11 @@ export default function OacCompliancePage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {can("upload.run") && (
+            <button className="btn-primary" type="button" disabled={busy} onClick={checkAllHosts}>
+              {busy ? "Проверка…" : "Проверить все хосты"}
+            </button>
+          )}
           {(hostId || runId) && (
             <Link className="btn-ghost" to="/oac">
               Вся организация
@@ -219,10 +312,34 @@ export default function OacCompliancePage() {
         </div>
       )}
 
+      {bulkNote && <div className="text-sm text-ink-600 dark:text-paper-300">{bulkNote}</div>}
+
       {isOrg && hostRows[0]?.categories && (
         <p className="text-sm text-ink-600 dark:text-paper-300">
           Откройте «Детали» по хосту, чтобы увидеть покрытие каждой категории §3.1.
         </p>
+      )}
+
+      {busy && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-accent/40 bg-white/95 shadow-lift backdrop-blur dark:bg-ink-900/95"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="h-1 overflow-hidden bg-paper-200 dark:bg-ink-700">
+            <div className="query-status-bar" />
+          </div>
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-2.5">
+            <div>
+              <div className="text-sm font-medium">Запросы выполняются в ClickHouse</div>
+              <div className="text-xs text-ink-600 dark:text-paper-300">
+                Каждый хост — отдельный запрос, параллельно. Окно 7 дней.
+                {progress.total > 0 ? ` Готово ${progress.done} из ${progress.total}.` : ""}
+              </div>
+            </div>
+            <div className="font-mono text-sm tabular-nums text-ink-600 dark:text-paper-300">{elapsed} с</div>
+          </div>
+        </div>
       )}
     </div>
   );
