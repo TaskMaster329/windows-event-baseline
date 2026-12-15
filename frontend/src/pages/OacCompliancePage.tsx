@@ -55,8 +55,8 @@ export default function OacCompliancePage() {
         <div>
           <h1 className="page-title">Соответствие Приказам ОАЦ</h1>
           <p className="page-subtitle">
-            Приказы №130 (2023) и №98 (2026), §3.1 для ОС — по наличию характерных Event ID в уже загруженных
-            анализах. База данных и baseline не изменяются.
+            Приказы №130 (2023) и №98 (2026), §3.1 для ОС. Оценка — доля найденных Event ID из перечня, а не доля
+            категорий. База данных и baseline не изменяются.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -111,12 +111,18 @@ export default function OacCompliancePage() {
         ) : (
           <>
             <div className="stat-card">
-              <div className="stat-card-label">Покрыто категорий</div>
-              <div className="stat-card-value">{data.covered_count}</div>
+              <div className="stat-card-label">Попало Event ID</div>
+              <div className="stat-card-value">
+                {data.present_event_count ?? 0}
+                <span className="text-base font-medium text-ink-600 dark:text-paper-300">
+                  {" "}
+                  / {data.required_event_count ?? 0}
+                </span>
+              </div>
             </div>
             <div className="stat-card">
-              <div className="stat-card-label">Пробелы</div>
-              <div className="stat-card-value text-red-700">{data.gap_count}</div>
+              <div className="stat-card-label">Нет Event ID</div>
+              <div className="stat-card-value text-red-700">{data.missing_event_count ?? 0}</div>
             </div>
             <div className="stat-card">
               <div className="stat-card-label">Хост / версия</div>
@@ -137,7 +143,7 @@ export default function OacCompliancePage() {
                 <th>Хост</th>
                 <th>Версия</th>
                 <th>Оценка</th>
-                <th>Пробелы</th>
+                <th>Event ID</th>
                 <th />
               </tr>
             </thead>
@@ -147,8 +153,10 @@ export default function OacCompliancePage() {
                   <td className="font-medium">{host.hostname}</td>
                   <td className="font-mono text-sm">{host.version_number != null ? `v${host.version_number}` : "—"}</td>
                   <td className="font-mono">{host.score == null ? "—" : `${host.score}%`}</td>
-                  <td>
-                    <span className={host.gap_count > 0 ? "text-red-700" : "text-emerald-700"}>{host.gap_count}</span>
+                  <td className="font-mono text-sm">
+                    {host.score == null
+                      ? "—"
+                      : `${host.present_event_count ?? 0} / ${host.required_event_count ?? 0}`}
                   </td>
                   <td className="text-right">
                     <Link className="text-sm text-accent underline" to={`/oac?host=${host.host_id}`}>

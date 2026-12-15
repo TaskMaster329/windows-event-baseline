@@ -31,7 +31,8 @@ OAC_SOURCES = [
 ]
 
 # Canonical Event ID set for §3.1 (customer-approved mapping).
-# A category is "covered" if at least one mapped Event ID was detected on the host/run.
+# A category stays "covered" when at least one mapped Event ID is present.
+# The score itself is the share of mapped Event IDs that were detected, not the share of categories.
 OAC_OS_CATEGORIES: list[dict] = [
     {
         "id": "os.system_process",
@@ -188,6 +189,17 @@ def _all_mapped_ids(category: dict) -> list[int]:
     return out
 
 
+def _required_event_ids() -> list[int]:
+    seen: set[int] = set()
+    out: list[int] = []
+    for cat in OAC_OS_CATEGORIES:
+        for eid in _all_mapped_ids(cat):
+            if eid not in seen:
+                seen.add(eid)
+                out.append(eid)
+    return out
+
+
 def evaluate_detected(detected: Iterable[int]) -> dict:
     present = {int(x) for x in detected}
     categories_out: list[dict] = []
@@ -212,13 +224,20 @@ def evaluate_detected(detected: Iterable[int]) -> dict:
                 "notes": cat.get("notes") or "",
             }
         )
+    required = _required_event_ids()
+    present_required = [eid for eid in required if eid in present]
+    required_count = len(required)
+    present_count = len(present_required)
     total = len(OAC_OS_CATEGORIES)
-    score = round(100.0 * covered / total, 2) if total else 0.0
+    score = round(100.0 * present_count / required_count, 2) if required_count else 0.0
     return {
         "score": score,
         "covered_count": covered,
         "gap_count": total - covered,
         "category_count": total,
+        "present_event_count": present_count,
+        "required_event_count": required_count,
+        "missing_event_count": required_count - present_count,
         "detected_count": len(present),
         "categories": categories_out,
         "sources": OAC_SOURCES,
@@ -275,6 +294,9 @@ def evaluate_org(db: Session, organization_id: str) -> dict:
                     "score": None,
                     "covered_count": 0,
                     "gap_count": len(OAC_OS_CATEGORIES),
+                    "present_event_count": 0,
+                    "required_event_count": len(_required_event_ids()),
+                    "missing_event_count": len(_required_event_ids()),
                     "status": "no_data",
                     "gap_categories": [c["id"] for c in OAC_OS_CATEGORIES],
                 }
@@ -291,7 +313,10 @@ def evaluate_org(db: Session, organization_id: str) -> dict:
                 "score": ev["score"],
                 "covered_count": ev["covered_count"],
                 "gap_count": ev["gap_count"],
-                "status": "ok" if ev["gap_count"] == 0 else "gaps",
+                "present_event_count": ev["present_event_count"],
+                "required_event_count": ev["required_event_count"],
+                "missing_event_count": ev["missing_event_count"],
+                "status": "ok" if ev["missing_event_count"] == 0 else "gaps",
                 "gap_categories": gaps,
                 "categories": ev["categories"],
             }
@@ -307,7 +332,7 @@ def evaluate_org(db: Session, organization_id: str) -> dict:
         "host_count": len(host_rows),
         "analyzed_host_count": len(scored),
         "average_score": avg,
-        "hosts_with_gaps": sum(1 for h in host_rows if (h.get("gap_count") or 0) > 0),
+        "hosts_with_gaps": sum(1 for h in host_rows if h.get("score") is None or (h.get("missing_event_count") or 0) > 0),
         "hosts": host_rows,
         "read_only": True,
         "db_safe": True,

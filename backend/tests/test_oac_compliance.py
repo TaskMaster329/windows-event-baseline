@@ -104,7 +104,9 @@ def test_evaluate_detected_covers_auth_category():
     assert by_id["os.account_mgmt"]["status"] == "covered"
     assert by_id["os.dns"]["status"] == "gap"
     assert result["covered_count"] >= 3
-    assert 0 < result["score"] < 100
+    assert result["present_event_count"] == 4
+    assert result["score"] == round(100.0 * 4 / result["required_event_count"], 2)
+    assert result["score"] < round(100.0 * result["covered_count"] / result["category_count"], 2)
 
 
 def test_full_customer_list_covers_all_categories():
