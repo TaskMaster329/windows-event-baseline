@@ -34,6 +34,7 @@ export default function SystemSettingsPage() {
   const [chDays, setChDays] = useState(7);
   const [chVerify, setChVerify] = useState(false);
   const [chTenant, setChTenant] = useState("");
+  const [chBulkSource, setChBulkSource] = useState<"clickhouse" | "siem">("clickhouse");
 
   const load = () =>
     api("/settings")
@@ -53,6 +54,7 @@ export default function SystemSettingsPage() {
         setChDays(ch.default_days || 7);
         setChVerify(Boolean(ch.verify_tls));
         setChTenant(ch.tenant_id || "");
+        setChBulkSource(ch.bulk_source === "siem" ? "siem" : "clickhouse");
         setChPassword("");
       })
       .catch((err) => setError(err.message));
@@ -105,6 +107,7 @@ export default function SystemSettingsPage() {
         verify_tls: chVerify,
         default_days: Number(chDays) || 7,
         tenant_id: chTenant.trim(),
+        bulk_source: chBulkSource,
       };
       if (chPassword) body.password = chPassword;
       const result = await api("/settings/clickhouse", {
@@ -383,6 +386,34 @@ export default function SystemSettingsPage() {
               disabled={!can("settings.write")}
             />
           </label>
+          <fieldset className="text-sm md:col-span-2">
+            <legend>Проверка всех хостов берёт события из</legend>
+            <div className="mt-2 flex flex-wrap gap-4">
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="bulk-source"
+                  checked={chBulkSource === "clickhouse"}
+                  onChange={() => setChBulkSource("clickhouse")}
+                  disabled={!can("settings.write")}
+                />
+                ClickHouse
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="bulk-source"
+                  checked={chBulkSource === "siem"}
+                  onChange={() => setChBulkSource("siem")}
+                  disabled={!can("settings.write")}
+                />
+                SIEM
+              </label>
+            </div>
+            <p className="mt-1 text-xs text-ink-600 dark:text-paper-300">
+              Окно дней для этой проверки — поле «Дни по умолчанию» выше. Сохраняется кнопкой «Сохранить ClickHouse».
+            </p>
+          </fieldset>
           <label className="flex items-center gap-2 text-sm md:mt-6">
             <input
               type="checkbox"

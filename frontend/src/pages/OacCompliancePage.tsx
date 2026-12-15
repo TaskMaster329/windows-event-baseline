@@ -3,7 +3,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
-const WEEK_DAYS = 7;
 const PARALLEL_HOSTS = 4;
 
 type Category = {
@@ -38,6 +37,8 @@ export default function OacCompliancePage() {
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [windowDays, setWindowDays] = useState<number | null>(null);
+  const [eventSource, setEventSource] = useState<"clickhouse" | "siem">("clickhouse");
   const [bulkNote, setBulkNote] = useState("");
 
   function compliancePath() {
@@ -71,6 +72,11 @@ export default function OacCompliancePage() {
     setBulkNote("");
     setProgress({ done: 0, total: 0 });
     try {
+      const clickhouse = await api<{ default_days?: number; bulk_source?: string }>("/settings/clickhouse");
+      const days = Math.min(3650, Math.max(1, Math.trunc(Number(clickhouse.default_days) || 7)));
+      const source = clickhouse.bulk_source === "siem" ? "siem" : "clickhouse";
+      setWindowDays(days);
+      setEventSource(source);
       const hosts = await api<any[]>("/hosts");
       const ready = hosts.filter((host) => host.siem_host_ip && host.profiles?.length);
       const skipped = hosts.filter((host) => !host.siem_host_ip || !host.profiles?.length);
@@ -85,13 +91,13 @@ export default function OacCompliancePage() {
           cursor += 1;
           const host = ready[index];
           try {
-            await api("/clickhouse/analyze", {
+            await api(source === "siem" ? "/siem/analyze" : "/clickhouse/analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 host_id: host.id,
                 host_ip: host.siem_host_ip,
-                days: WEEK_DAYS,
+                days,
                 save_host_ip: false,
               }),
             });
@@ -113,7 +119,8 @@ export default function OacCompliancePage() {
         ? ` Пропущены без IP или профиля: ${skipped.map((host: { hostname: string }) => host.hostname).join(", ")}.`
         : "";
       const failedText = failures.length ? ` Ошибки: ${failures.join("; ")}.` : "";
-      setBulkNote(`Проверено ${ok} из ${ready.length} за 7 дней.${skippedText}${failedText}`);
+      const sourceName = source === "siem" ? "SIEM" : "ClickHouse";
+      setBulkNote(`Проверено ${ok} из ${ready.length} за ${days} дн. из ${sourceName}.${skippedText}${failedText}`);
     } catch (err) {
       setBulkNote(errorText(err));
     } finally {
@@ -331,9 +338,11 @@ export default function OacCompliancePage() {
           </div>
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-2.5">
             <div>
-              <div className="text-sm font-medium">Запросы выполняются в ClickHouse</div>
+              <div className="text-sm font-medium">
+                Запросы выполняются в {eventSource === "siem" ? "SIEM" : "ClickHouse"}
+              </div>
               <div className="text-xs text-ink-600 dark:text-paper-300">
-                Каждый хост — отдельный запрос, параллельно. Окно 7 дней.
+                Каждый хост — отдельный запрос, параллельно. Окно {windowDays ?? "…"} дн. из настроек ClickHouse.
                 {progress.total > 0 ? ` Готово ${progress.done} из ${progress.total}.` : ""}
               </div>
             </div>

@@ -34,6 +34,15 @@ _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _LAST_DEBUG: dict[str, Any] = {}
 
 
+def validate_bulk_source(value: str) -> str:
+    raw = (value or "").strip().lower()
+    if raw in ("", "clickhouse"):
+        return "clickhouse"
+    if raw == "siem":
+        return "siem"
+    raise ValueError("Источник событий: clickhouse или siem.")
+
+
 def validate_tenant_id(value: str) -> str:
     raw = (value or "").strip()
     if not raw:
@@ -103,6 +112,7 @@ def default_clickhouse_config() -> dict[str, Any]:
         "verify_tls": bool(getattr(settings, "clickhouse_verify_tls", False)),
         "default_days": int(getattr(settings, "clickhouse_default_days", 7) or 7),
         "tenant_id": validate_tenant_id(getattr(settings, "clickhouse_tenant_id", None) or ""),
+        "bulk_source": "clickhouse",
         "configured": False,
     }
 
@@ -130,6 +140,11 @@ def get_clickhouse_config(db: Session) -> dict[str, Any]:
                 pass
         if "tenant_id" in stored and stored.get("tenant_id") is not None:
             cfg["tenant_id"] = validate_tenant_id(str(stored.get("tenant_id") or ""))
+        if stored.get("bulk_source") is not None:
+            try:
+                cfg["bulk_source"] = validate_bulk_source(str(stored.get("bulk_source") or ""))
+            except ValueError:
+                cfg["bulk_source"] = "clickhouse"
     cfg["database"] = validate_identifier(str(cfg.get("database") or DEFAULT_DATABASE), label="База")
     cfg["table"] = validate_identifier(str(cfg.get("table") or DEFAULT_TABLE), label="Таблица")
     cfg["configured"] = bool(cfg["base_url"] and str(cfg["username"]).strip())
@@ -147,6 +162,7 @@ def public_clickhouse_config(db: Session) -> dict[str, Any]:
         "verify_tls": cfg["verify_tls"],
         "default_days": cfg["default_days"],
         "tenant_id": cfg.get("tenant_id") or "",
+        "bulk_source": cfg.get("bulk_source") or "clickhouse",
         "configured": cfg["configured"],
         "password_set": cfg["password_set"],
     }
@@ -163,6 +179,7 @@ def save_clickhouse_config(
     verify_tls: bool | None = None,
     default_days: int | None = None,
     tenant_id: str | None = None,
+    bulk_source: str | None = None,
 ) -> dict[str, Any]:
     current = get_clickhouse_config(db)
     if base_url is not None:
@@ -181,6 +198,8 @@ def save_clickhouse_config(
         current["default_days"] = validate_days(default_days)
     if tenant_id is not None:
         current["tenant_id"] = validate_tenant_id(tenant_id)
+    if bulk_source is not None:
+        current["bulk_source"] = validate_bulk_source(bulk_source)
 
     payload = {
         "base_url": current["base_url"],
@@ -191,6 +210,7 @@ def save_clickhouse_config(
         "verify_tls": current["verify_tls"],
         "default_days": current["default_days"],
         "tenant_id": current.get("tenant_id") or "",
+        "bulk_source": current.get("bulk_source") or "clickhouse",
     }
     row = db.get(ApplicationSetting, CLICKHOUSE_SETTING_KEY)
     if row is None:

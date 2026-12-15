@@ -9,8 +9,17 @@ from app.services.clickhouse import (
     build_events_sql,
     normalize_base_url,
     parse_event_rows,
+    validate_bulk_source,
     validate_identifier,
 )
+
+
+def test_bulk_source_is_clickhouse_or_siem():
+    assert validate_bulk_source("ClickHouse") == "clickhouse"
+    assert validate_bulk_source("siem") == "siem"
+    assert validate_bulk_source("") == "clickhouse"
+    with pytest.raises(ValueError):
+        validate_bulk_source("csv")
 
 
 def test_identifier_and_url():

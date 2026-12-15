@@ -181,6 +181,7 @@ class ClickHouseSettingsBody(BaseModel):
     verify_tls: bool | None = None
     default_days: int | None = Field(default=None, ge=1, le=3650)
     tenant_id: str | None = None
+    bulk_source: str | None = None
 
 
 class ClickHouseQueryBody(BaseModel):
@@ -1060,6 +1061,7 @@ def clickhouse_settings_put(
             verify_tls=body.verify_tls,
             default_days=body.default_days,
             tenant_id=body.tenant_id,
+            bulk_source=body.bulk_source,
         )
     except ValueError as exc:
         raise _err(exc) from exc
