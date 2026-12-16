@@ -79,7 +79,7 @@ from app.services.diffing import compare_snapshots
 from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
-from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog
+from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog, resolve_oac_role, validate_oac_role
 from app.services.clickhouse import (
     events_to_csv_bytes,
     fetch_event_counts,
@@ -696,13 +696,17 @@ def oac_host_compliance(
         ctx.organization_id,
         host_id,
         selectinload(Host.runs).selectinload(AnalysisRun.snapshot),
-        selectinload(Host.runs).selectinload(AnalysisRun.host),
+        selectinload(Host.runs).selectinload(AnalysisRun.host).selectinload(Host.assignments).selectinload(
+            HostProfileAssignment.profile
+        ),
+        selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
     )
     latest = sorted(host.runs, key=lambda run: run.version_number, reverse=True)
     if not latest:
         return {
             "host_id": host.id,
             "hostname": host.hostname,
+            "oac_role": resolve_oac_role(host.oac_role, [a.profile.code for a in host.assignments if a.profile]),
             "run_id": None,
             "score": None,
             "status": "no_data",
@@ -726,7 +730,7 @@ def oac_analysis_compliance(
         ctx.organization_id,
         run_id,
         selectinload(AnalysisRun.snapshot),
-        selectinload(AnalysisRun.host),
+        selectinload(AnalysisRun.host).selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
     )
     return evaluate_run(run)
 
@@ -815,6 +819,14 @@ def patch_host(
                 raise HTTPException(400, str(exc)) from exc
         else:
             host.siem_host_ip = None
+    if "oac_role" in body.model_fields_set:
+        if not body.oac_role:
+            host.oac_role = None
+        else:
+            try:
+                host.oac_role = validate_oac_role(body.oac_role)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
     if body.profile_codes is not None:
         profiles = list(db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(body.profile_codes))).all())
         if len(profiles) != len(set(body.profile_codes)):

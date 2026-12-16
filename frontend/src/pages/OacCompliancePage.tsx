@@ -128,6 +128,20 @@ export default function OacCompliancePage() {
     }
   }
 
+  async function saveHostRole(hostId: string, role: string) {
+    setBulkNote("");
+    try {
+      await api(`/hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ oac_role: role }),
+      });
+      setData(await api(compliancePath()));
+    } catch (err) {
+      setBulkNote(errorText(err));
+    }
+  }
+
   const hostRows = useMemo(() => data?.hosts || [], [data]);
   const categories: Category[] = useMemo(() => {
     if (Array.isArray(data?.categories)) return data.categories;
@@ -150,9 +164,24 @@ export default function OacCompliancePage() {
         <div>
           <h1 className="page-title">Соответствие Приказам ОАЦ</h1>
           <p className="page-subtitle">
-            Приказы №130 (2023) и №98 (2026), §3.1 для ОС. Оценка — доля найденных Event ID из перечня, а не доля
-            категорий. База данных и baseline не изменяются.
+            Приказы №130 (2023) и №98 (2026), §3.1 для ОС. Оценка — доля Event ID из перечня, которые эта роль может
+            выдать. 4609 в перечень не входит. Доменные Event ID требуются контроллеру и, отдельно, ПК в домене.
           </p>
+          {!isOrg && (
+            <label className="mt-2 block text-sm">
+              Роль для сетки ОАЦ
+              <select
+                className="input mt-1 max-w-xs"
+                value={data.oac_role || "standalone"}
+                disabled={!can("hosts.write")}
+                onChange={(e) => data.host_id && saveHostRole(data.host_id, e.target.value)}
+              >
+                <option value="domain_controller">Контроллер домена</option>
+                <option value="domain_member">ПК в домене</option>
+                <option value="standalone">ПК не в домене</option>
+              </select>
+            </label>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {can("upload.run") && (
@@ -241,6 +270,7 @@ export default function OacCompliancePage() {
             <thead>
               <tr>
                 <th>Хост</th>
+                <th>Роль</th>
                 <th>Версия</th>
                 <th>Оценка</th>
                 <th>Event ID</th>
@@ -251,6 +281,18 @@ export default function OacCompliancePage() {
               {hostRows.map((host: any) => (
                 <tr key={host.host_id}>
                   <td className="font-medium">{host.hostname}</td>
+                  <td>
+                    <select
+                      className="input py-1 text-sm"
+                      value={host.oac_role || "standalone"}
+                      disabled={busy || !can("hosts.write")}
+                      onChange={(e) => saveHostRole(host.host_id, e.target.value)}
+                    >
+                      <option value="domain_controller">Контроллер домена</option>
+                      <option value="domain_member">ПК в домене</option>
+                      <option value="standalone">ПК не в домене</option>
+                    </select>
+                  </td>
                   <td className="font-mono text-sm">{host.version_number != null ? `v${host.version_number}` : "—"}</td>
                   <td className="font-mono">{host.score == null ? "—" : `${host.score}%`}</td>
                   <td className="font-mono text-sm">
@@ -301,10 +343,12 @@ export default function OacCompliancePage() {
                       className={`rounded px-2 py-0.5 text-xs font-medium ${
                         cat.status === "covered"
                           ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-100"
-                          : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-100"
+                          : cat.status === "not_applicable"
+                            ? "bg-paper-100 text-ink-600 dark:bg-ink-800 dark:text-paper-300"
+                            : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-100"
                       }`}
                     >
-                      {cat.status === "covered" ? "покрыто" : "пробел"}
+                      {cat.status === "covered" ? "покрыто" : cat.status === "not_applicable" ? "не применяется" : "пробел"}
                     </span>
                   </td>
                   <td className="font-mono text-xs">{cat.present_event_ids?.join(", ") || "—"}</td>

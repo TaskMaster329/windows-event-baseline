@@ -20,6 +20,7 @@ export default function HostDetailPage() {
   const [osVersion, setOsVersion] = useState("");
   const [description, setDescription] = useState("");
   const [siemHostIp, setSiemHostIp] = useState("");
+  const [oacRole, setOacRole] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<TabId>("overview");
@@ -32,6 +33,7 @@ export default function HostDetailPage() {
         setOsVersion(data.os_version || "");
         setDescription(data.description || "");
         setSiemHostIp(data.siem_host_ip || "");
+        setOacRole(data.oac_role || "");
       })
       .catch((err) => setError(err.message));
 
@@ -52,6 +54,7 @@ export default function HostDetailPage() {
           os_version: osVersion,
           description,
           siem_host_ip: siemHostIp,
+          oac_role: oacRole || null,
           profile_codes: selected,
         }),
       });
@@ -119,6 +122,7 @@ export default function HostDetailPage() {
               <DetailRow label="OS" value={host.os_version || "—"} />
               <DetailRow label="SIEM HOST_IP" value={host.siem_host_ip || "—"} />
               <DetailRow label="Профили" value={host.profiles.map((p: any) => p.name).join(", ") || "—"} />
+              <DetailRow label="Роль ОАЦ" value={oacRoleLabel(host.oac_role_effective, !host.oac_role)} />
               <DetailRow
                 label="Последний анализ"
                 value={host.last_analyzed_at ? new Date(host.last_analyzed_at).toLocaleString() : "—"}
@@ -199,6 +203,15 @@ export default function HostDetailPage() {
             />
           </label>
           <label className="text-sm md:col-span-2">
+            Роль для сетки ОАЦ
+            <select className="input mt-1 max-w-xs" value={oacRole} onChange={(e) => setOacRole(e.target.value)}>
+              <option value="">По профилю</option>
+              <option value="domain_controller">Контроллер домена</option>
+              <option value="domain_member">ПК в домене</option>
+              <option value="standalone">ПК не в домене</option>
+            </select>
+          </label>
+          <label className="text-sm md:col-span-2">
             Описание
             <textarea className="input mt-1" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
@@ -233,6 +246,12 @@ export default function HostDetailPage() {
       )}
     </div>
   );
+}
+
+function oacRoleLabel(role: string | null | undefined, inferred = false) {
+  const name =
+    role === "domain_controller" ? "Контроллер домена" : role === "domain_member" ? "ПК в домене" : "ПК не в домене";
+  return inferred ? `${name} (по профилю)` : name;
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {

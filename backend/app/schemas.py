@@ -41,6 +41,7 @@ class HostOut(ORMModel):
     os_version: str | None = None
     description: str | None = None
     siem_host_ip: str | None = None
+    oac_role: str | None = None
     created_at: datetime
     updated_at: datetime
     profiles: list[ProfileBrief] = []
@@ -57,6 +58,7 @@ class HostUpdate(BaseModel):
     os_version: str | None = None
     description: str | None = None
     siem_host_ip: str | None = None
+    oac_role: str | None = None
     profile_codes: list[str] | None = None
 
 

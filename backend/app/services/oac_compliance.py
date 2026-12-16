@@ -39,8 +39,8 @@ OAC_OS_CATEGORIES: list[dict] = [
         "clause": "3.1",
         "title": "Запуск и (или) остановка системы и (или) процессов",
         "orders": ["130", "98"],
-        "event_ids": [4609, 4826, 12, 13, 41, 1074, 6005, 6006, 6008, 4688, 4689, 1],
-        "notes": "№98: 4688 с Include command line; Sysmon 1 — Process Create.",
+        "event_ids": [4826, 12, 13, 41, 1074, 6005, 6006, 6008, 4688, 4689, 1],
+        "notes": "№98: 4688 с Include command line; Sysmon 1 — Process Create. 4609 в обязательный перечень не входит: журнал Security закрывается раньше, чем событие успевает записаться.",
         "extra_event_ids": [],
     },
     {
@@ -67,7 +67,7 @@ OAC_OS_CATEGORIES: list[dict] = [
         "title": "Аутентификация (вход/выход), успешные и неуспешные попытки",
         "orders": ["130", "98"],
         "event_ids": [4624, 4625, 4634, 4647, 21, 25, 4771, 4776, 4778, 4779],
-        "notes": "Logon/Logoff, Kerberos/NTLM, RDP session reconnect/disconnect (21/25).",
+        "notes": "Logon/Logoff, Kerberos/NTLM, RDP session reconnect/disconnect (21/25). 4771 требуется только контроллеру домена.",
         "extra_event_ids": [],
     },
     {
@@ -85,7 +85,7 @@ OAC_OS_CATEGORIES: list[dict] = [
         "title": "Создание, удаление, модификация учётных записей",
         "orders": ["130", "98"],
         "event_ids": [4720, 4722, 4726, 4738, 4725, 4740, 4723, 4724, 4741, 4728, 4732, 4756],
-        "notes": "User/computer accounts + group membership (4728/4732/4756).",
+        "notes": "User/computer accounts + group membership (4728/4732/4756). 4741, 4728 и 4756 требуются только контроллеру домена.",
         "extra_event_ids": [],
     },
     {
@@ -130,7 +130,7 @@ OAC_OS_CATEGORIES: list[dict] = [
         "title": "Изменение или попытки изменения настроек и средств управления защитой",
         "orders": ["130", "98"],
         "event_ids": [4819, 4719, 6144, 6145],
-        "notes": "Central Access Policy / audit policy / GPO security policy applied.",
+        "notes": "4719 — локальная политика аудита. 4819, 6144 и 6145 требуются контроллеру и ПК в домене.",
         "extra_event_ids": [],
     },
     {
@@ -189,28 +189,77 @@ def _all_mapped_ids(category: dict) -> list[int]:
     return out
 
 
-def _required_event_ids() -> list[int]:
+# Events a workgroup PC cannot emit. 4771/4741/4728/4756 are written only on a DC.
+# 4819/6144/6145 are group-policy events of a domain-joined computer.
+DC_ONLY_EVENT_IDS = frozenset({4771, 4741, 4728, 4756})
+DOMAIN_MEMBER_EVENT_IDS = frozenset({4819, 6144, 6145})
+OAC_ROLES = ("domain_controller", "domain_member", "standalone")
+OAC_ROLE_LABELS = {
+    "domain_controller": "Контроллер домена",
+    "domain_member": "ПК в домене",
+    "standalone": "ПК не в домене",
+}
+
+
+def validate_oac_role(value: str) -> str:
+    role = (value or "").strip().lower()
+    if role not in OAC_ROLES:
+        raise ValueError("Роль ОАЦ: контроллер домена, ПК в домене или ПК не в домене.")
+    return role
+
+
+def resolve_oac_role(stored: str | None, profile_codes: Iterable[str]) -> str:
+    raw = (stored or "").strip().lower()
+    if raw in OAC_ROLES:
+        return raw
+    codes = {str(code) for code in profile_codes}
+    if "domain_controller" in codes:
+        return "domain_controller"
+    if "member_server" in codes:
+        return "domain_member"
+    return "standalone"
+
+
+def _applicable_ids(mapped: list[int], role: str) -> list[int]:
+    out: list[int] = []
+    for eid in mapped:
+        if eid in DC_ONLY_EVENT_IDS and role != "domain_controller":
+            continue
+        if eid in DOMAIN_MEMBER_EVENT_IDS and role == "standalone":
+            continue
+        out.append(eid)
+    return out
+
+
+def _required_event_ids(role: str = "domain_controller") -> list[int]:
     seen: set[int] = set()
     out: list[int] = []
     for cat in OAC_OS_CATEGORIES:
-        for eid in _all_mapped_ids(cat):
+        for eid in _applicable_ids(_all_mapped_ids(cat), role):
             if eid not in seen:
                 seen.add(eid)
                 out.append(eid)
     return out
 
 
-def evaluate_detected(detected: Iterable[int]) -> dict:
+def evaluate_detected(detected: Iterable[int], role: str = "domain_controller") -> dict:
+    role = role if role in OAC_ROLES else "domain_controller"
     present = {int(x) for x in detected}
     categories_out: list[dict] = []
     covered = 0
+    gaps = 0
     for cat in OAC_OS_CATEGORIES:
-        mapped = _all_mapped_ids(cat)
+        mapped = _applicable_ids(_all_mapped_ids(cat), role)
         hit = sorted(eid for eid in mapped if eid in present)
         missing = sorted(eid for eid in mapped if eid not in present)
-        status = "covered" if hit else "gap"
-        if status == "covered":
+        if not mapped:
+            status = "not_applicable"
+        elif hit:
+            status = "covered"
             covered += 1
+        else:
+            status = "gap"
+            gaps += 1
         categories_out.append(
             {
                 "id": cat["id"],
@@ -224,17 +273,18 @@ def evaluate_detected(detected: Iterable[int]) -> dict:
                 "notes": cat.get("notes") or "",
             }
         )
-    required = _required_event_ids()
+    required = _required_event_ids(role)
     present_required = [eid for eid in required if eid in present]
     required_count = len(required)
     present_count = len(present_required)
-    total = len(OAC_OS_CATEGORIES)
     score = round(100.0 * present_count / required_count, 2) if required_count else 0.0
     return {
         "score": score,
+        "oac_role": role,
+        "oac_role_label": OAC_ROLE_LABELS[role],
         "covered_count": covered,
-        "gap_count": total - covered,
-        "category_count": total,
+        "gap_count": gaps,
+        "category_count": len(OAC_OS_CATEGORIES),
         "present_event_count": present_count,
         "required_event_count": required_count,
         "missing_event_count": required_count - present_count,
@@ -258,8 +308,20 @@ def _detected_from_run(run: AnalysisRun | None) -> set[int]:
     return out
 
 
+def _host_profile_codes(host: Host | None) -> list[str]:
+    if host is None:
+        return []
+    return [assignment.profile.code for assignment in host.assignments if assignment.profile is not None]
+
+
+def _host_oac_role(host: Host | None) -> str:
+    if host is None:
+        return "standalone"
+    return resolve_oac_role(getattr(host, "oac_role", None), _host_profile_codes(host))
+
+
 def evaluate_run(run: AnalysisRun) -> dict:
-    result = evaluate_detected(_detected_from_run(run))
+    result = evaluate_detected(_detected_from_run(run), role=_host_oac_role(run.host))
     result["host_id"] = run.host_id
     result["hostname"] = run.host.hostname if run.host else None
     result["run_id"] = run.id
@@ -284,19 +346,23 @@ def evaluate_org(db: Session, organization_id: str) -> dict:
     for host in hosts:
         latest = sorted(host.runs, key=lambda run: run.version_number, reverse=True)
         run = latest[0] if latest else None
+        role = _host_oac_role(host)
+        required_for_role = _required_event_ids(role)
         if run is None:
             host_rows.append(
                 {
                     "host_id": host.id,
                     "hostname": host.hostname,
+                    "oac_role": role,
+                    "oac_role_label": OAC_ROLE_LABELS[role],
                     "run_id": None,
                     "version_number": None,
                     "score": None,
                     "covered_count": 0,
                     "gap_count": len(OAC_OS_CATEGORIES),
                     "present_event_count": 0,
-                    "required_event_count": len(_required_event_ids()),
-                    "missing_event_count": len(_required_event_ids()),
+                    "required_event_count": len(required_for_role),
+                    "missing_event_count": len(required_for_role),
                     "status": "no_data",
                     "gap_categories": [c["id"] for c in OAC_OS_CATEGORIES],
                 }
@@ -308,6 +374,8 @@ def evaluate_org(db: Session, organization_id: str) -> dict:
             {
                 "host_id": host.id,
                 "hostname": host.hostname,
+                "oac_role": ev["oac_role"],
+                "oac_role_label": ev["oac_role_label"],
                 "run_id": run.id,
                 "version_number": run.version_number,
                 "score": ev["score"],

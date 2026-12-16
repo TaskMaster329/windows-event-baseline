@@ -1,7 +1,11 @@
-from app.services.oac_compliance import OAC_REQUIRED_EVENT_IDS, evaluate_detected, oac_catalog
+from app.services.oac_compliance import (
+    OAC_REQUIRED_EVENT_IDS,
+    evaluate_detected,
+    oac_catalog,
+    resolve_oac_role,
+)
 
 EXPECTED_EVENT_IDS = [
-    4609,
     4826,
     12,
     13,
@@ -114,3 +118,45 @@ def test_full_customer_list_covers_all_categories():
     assert result["gap_count"] == 0
     assert result["covered_count"] == result["category_count"]
     assert result["score"] == 100.0
+
+
+def test_4609_is_not_an_oac_requirement():
+    assert 4609 not in OAC_REQUIRED_EVENT_IDS
+    for role in ("domain_controller", "domain_member", "standalone"):
+        result = evaluate_detected([4609], role=role)
+        missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
+        required = {eid for cat in result["categories"] for eid in cat["event_ids"]}
+        assert 4609 not in missing
+        assert 4609 not in required
+        assert result["present_event_count"] == 0
+
+
+def test_standalone_does_not_require_domain_events():
+    result = evaluate_detected([], role="standalone")
+    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
+    for eid in (4771, 4741, 4728, 4756, 4819, 6144, 6145):
+        assert eid not in missing
+    assert 4719 in missing
+    assert 4624 in missing
+    assert result["required_event_count"] < len(OAC_REQUIRED_EVENT_IDS)
+
+
+def test_domain_member_keeps_gpo_events_and_drops_dc_only():
+    result = evaluate_detected([], role="domain_member")
+    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
+    assert {6144, 6145, 4819} <= missing
+    for eid in (4771, 4741, 4728, 4756):
+        assert eid not in missing
+
+
+def test_domain_controller_requires_domain_events():
+    result = evaluate_detected([], role="domain_controller")
+    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
+    assert {4771, 4741, 4728, 4756, 4819, 6144, 6145} <= missing
+
+
+def test_role_comes_from_saved_value_or_profile():
+    assert resolve_oac_role(None, ["workstation"]) == "standalone"
+    assert resolve_oac_role(None, ["member_server", "file_server"]) == "domain_member"
+    assert resolve_oac_role(None, ["dns_server", "domain_controller"]) == "domain_controller"
+    assert resolve_oac_role("standalone", ["domain_controller"]) == "standalone"

@@ -88,6 +88,8 @@ class Host(Base):
     description: Mapped[str | None] = mapped_column(Text)
     # IPv4/IPv6 used as eventsource_ipv4 in SIEM KQL (HOST_IP).
     siem_host_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # OAC role: domain_controller, domain_member, standalone. Empty means infer from profiles.
+    oac_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

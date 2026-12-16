@@ -482,6 +482,13 @@ def serialize_run(run: AnalysisRun) -> dict:
     }
 
 
+def _effective_oac_role(host: Host) -> str:
+    from app.services.oac_compliance import resolve_oac_role
+
+    codes = [assignment.profile.code for assignment in host.assignments if assignment.profile is not None]
+    return resolve_oac_role(getattr(host, "oac_role", None), codes)
+
+
 def serialize_host(host: Host) -> dict:
     runs = sorted(host.runs, key=lambda item: item.version_number, reverse=True)
     latest = runs[0] if runs else None
@@ -495,6 +502,8 @@ def serialize_host(host: Host) -> dict:
         "os_version": host.os_version,
         "description": host.description,
         "siem_host_ip": getattr(host, "siem_host_ip", None),
+        "oac_role": getattr(host, "oac_role", None),
+        "oac_role_effective": _effective_oac_role(host),
         "created_at": host.created_at,
         "updated_at": host.updated_at,
         "profiles": [
