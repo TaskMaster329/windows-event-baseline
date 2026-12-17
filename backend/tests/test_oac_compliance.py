@@ -6,6 +6,7 @@ from app.services.oac_compliance import (
 )
 
 EXPECTED_EVENT_IDS = [
+    4608,
     4826,
     12,
     13,
@@ -118,6 +119,14 @@ def test_full_customer_list_covers_all_categories():
     assert result["gap_count"] == 0
     assert result["covered_count"] == result["category_count"]
     assert result["score"] == 100.0
+
+
+def test_4608_is_required_for_every_role():
+    assert 4608 in OAC_REQUIRED_EVENT_IDS
+    for role in ("domain_controller", "domain_member", "standalone"):
+        result = evaluate_detected([], role=role)
+        missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
+        assert 4608 in missing
 
 
 def test_4609_is_not_an_oac_requirement():

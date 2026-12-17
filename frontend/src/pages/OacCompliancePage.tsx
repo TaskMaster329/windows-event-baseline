@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
 const PARALLEL_HOSTS = 4;
+
+type OrgCard = "score" | "hosts" | "gaps" | "analyzed";
+type HostCard = "score" | "present" | "missing" | "host";
 
 type Category = {
   id: string;
@@ -27,6 +30,18 @@ function errorText(err: unknown): string {
   return raw;
 }
 
+function missingEventIds(host: { categories?: Category[] }): number[] {
+  const ids = new Set<number>();
+  for (const category of host.categories || []) {
+    for (const eventId of category.missing_event_ids || []) ids.add(eventId);
+  }
+  return [...ids].sort((left, right) => left - right);
+}
+
+function hostHasGaps(host: { score?: number | null; missing_event_count?: number }): boolean {
+  return host.score == null || (host.missing_event_count || 0) > 0;
+}
+
 export default function OacCompliancePage() {
   const { can } = useAuth();
   const [params] = useSearchParams();
@@ -40,6 +55,10 @@ export default function OacCompliancePage() {
   const [windowDays, setWindowDays] = useState<number | null>(null);
   const [eventSource, setEventSource] = useState<"clickhouse" | "siem">("clickhouse");
   const [bulkNote, setBulkNote] = useState("");
+  const [orgCard, setOrgCard] = useState<OrgCard | null>(null);
+  const [hostCard, setHostCard] = useState<HostCard | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
 
   function compliancePath() {
     if (runId) return `/oac/compliance/analyses/${runId}`;
@@ -142,6 +161,26 @@ export default function OacCompliancePage() {
     }
   }
 
+  function showOrgResult(card: OrgCard) {
+    const next = orgCard === card ? null : card;
+    setOrgCard(next);
+    if (next) {
+      window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+    }
+  }
+
+  function showHostResult(card: HostCard) {
+    if (card === "host" && data?.host_id) {
+      navigate(`/hosts/${data.host_id}`);
+      return;
+    }
+    const next = hostCard === card ? null : card;
+    setHostCard(next);
+    if (next) {
+      window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+    }
+  }
+
   const hostRows = useMemo(() => data?.hosts || [], [data]);
   const categories: Category[] = useMemo(() => {
     if (Array.isArray(data?.categories)) return data.categories;
@@ -157,6 +196,17 @@ export default function OacCompliancePage() {
 
   const isOrg = Array.isArray(data.hosts);
   const score = data.average_score ?? data.score;
+  const visibleHosts = hostRows.filter((host: any) => {
+    if (orgCard === "gaps") return hostHasGaps(host);
+    if (orgCard === "analyzed") return host.score != null;
+    return true;
+  });
+  const visibleCategories = categories.filter((category) => {
+    if (hostCard === "present") return (category.present_event_ids || []).length > 0;
+    if (hostCard === "missing") return (category.missing_event_ids || []).length > 0;
+    return true;
+  });
+  const showHostEvents = orgCard === "score" || orgCard === "gaps";
 
   return (
     <div className={`space-y-6 ${busy ? "pb-24" : ""}`}>
@@ -165,7 +215,7 @@ export default function OacCompliancePage() {
           <h1 className="page-title">Соответствие Приказам ОАЦ</h1>
           <p className="page-subtitle">
             Приказы №130 (2023) и №98 (2026), §3.1 для ОС. Оценка — доля Event ID из перечня, которые эта роль может
-            выдать. 4609 в перечень не входит. Доменные Event ID требуются контроллеру и, отдельно, ПК в домене.
+            выдать. 4608 обязателен для сбора. 4609 в перечень не входит. Доменные Event ID требуются контроллеру и, отдельно, ПК в домене.
           </p>
           {!isOrg && (
             <label className="mt-2 block text-sm">
@@ -218,28 +268,53 @@ export default function OacCompliancePage() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="stat-card">
+        <button
+          type="button"
+          className={`stat-card w-full cursor-pointer text-left ${(isOrg ? orgCard === "score" : hostCard === "score") ? "ring-2 ring-accent" : ""}`}
+          aria-pressed={isOrg ? orgCard === "score" : hostCard === "score"}
+          onClick={() => (isOrg ? showOrgResult("score") : showHostResult("score"))}
+        >
           <div className="stat-card-label">Оценка ОАЦ</div>
           <div className="stat-card-value">{score == null ? "—" : `${score}%`}</div>
-        </div>
+        </button>
         {isOrg ? (
           <>
-            <div className="stat-card">
+            <button
+              type="button"
+              className={`stat-card w-full cursor-pointer text-left ${orgCard === "hosts" ? "ring-2 ring-accent" : ""}`}
+              aria-pressed={orgCard === "hosts"}
+              onClick={() => showOrgResult("hosts")}
+            >
               <div className="stat-card-label">Хостов</div>
               <div className="stat-card-value">{data.host_count}</div>
-            </div>
-            <div className="stat-card">
+            </button>
+            <button
+              type="button"
+              className={`stat-card w-full cursor-pointer text-left ${orgCard === "gaps" ? "ring-2 ring-accent" : ""}`}
+              aria-pressed={orgCard === "gaps"}
+              onClick={() => showOrgResult("gaps")}
+            >
               <div className="stat-card-label">С пробелами</div>
               <div className="stat-card-value text-red-700">{data.hosts_with_gaps}</div>
-            </div>
-            <div className="stat-card">
+            </button>
+            <button
+              type="button"
+              className={`stat-card w-full cursor-pointer text-left ${orgCard === "analyzed" ? "ring-2 ring-accent" : ""}`}
+              aria-pressed={orgCard === "analyzed"}
+              onClick={() => showOrgResult("analyzed")}
+            >
               <div className="stat-card-label">Проанализировано</div>
               <div className="stat-card-value">{data.analyzed_host_count}</div>
-            </div>
+            </button>
           </>
         ) : (
           <>
-            <div className="stat-card">
+            <button
+              type="button"
+              className={`stat-card w-full cursor-pointer text-left ${hostCard === "present" ? "ring-2 ring-accent" : ""}`}
+              aria-pressed={hostCard === "present"}
+              onClick={() => showHostResult("present")}
+            >
               <div className="stat-card-label">Попало Event ID</div>
               <div className="stat-card-value">
                 {data.present_event_count ?? 0}
@@ -248,24 +323,48 @@ export default function OacCompliancePage() {
                   / {data.required_event_count ?? 0}
                 </span>
               </div>
-            </div>
-            <div className="stat-card">
+            </button>
+            <button
+              type="button"
+              className={`stat-card w-full cursor-pointer text-left ${hostCard === "missing" ? "ring-2 ring-accent" : ""}`}
+              aria-pressed={hostCard === "missing"}
+              onClick={() => showHostResult("missing")}
+            >
               <div className="stat-card-label">Нет Event ID</div>
               <div className="stat-card-value text-red-700">{data.missing_event_count ?? 0}</div>
-            </div>
-            <div className="stat-card">
+            </button>
+            <button
+              type="button"
+              className="stat-card w-full cursor-pointer text-left"
+              onClick={() => showHostResult("host")}
+            >
               <div className="stat-card-label">Хост / версия</div>
               <div className="stat-card-value text-base">
                 {data.hostname || "—"}
                 {data.version_number != null ? ` · v${data.version_number}` : ""}
               </div>
-            </div>
+            </button>
           </>
         )}
       </div>
 
       {isOrg && (
-        <div className="panel overflow-x-auto">
+        <div ref={resultRef} className="panel overflow-x-auto">
+          {orgCard && (
+            <div className="border-b border-paper-200 px-4 py-3 text-sm dark:border-ink-700">
+              {orgCard === "score" && (
+                <span>
+                  Средняя оценка {score == null ? "—" : `${score}%`} по {data.analyzed_host_count} хостам с анализом.
+                  Ниже оценка каждого хоста и Event ID, которых нет.
+                </span>
+              )}
+              {orgCard === "hosts" && <span>Все хосты организации: {visibleHosts.length}.</span>}
+              {orgCard === "gaps" && (
+                <span>Хосты с пробелами: {visibleHosts.length}. Для каждого перечислены недостающие Event ID.</span>
+              )}
+              {orgCard === "analyzed" && <span>Хосты с загруженным анализом: {visibleHosts.length}.</span>}
+            </div>
+          )}
           <table className="data-table">
             <thead>
               <tr>
@@ -278,50 +377,95 @@ export default function OacCompliancePage() {
               </tr>
             </thead>
             <tbody>
-              {hostRows.map((host: any) => (
-                <tr key={host.host_id}>
-                  <td className="font-medium">{host.hostname}</td>
-                  <td>
-                    <select
-                      className="input py-1 text-sm"
-                      value={host.oac_role || "standalone"}
-                      disabled={busy || !can("hosts.write")}
-                      onChange={(e) => saveHostRole(host.host_id, e.target.value)}
-                    >
-                      <option value="domain_controller">Контроллер домена</option>
-                      <option value="domain_member">ПК в домене</option>
-                      <option value="standalone">ПК не в домене</option>
-                    </select>
-                  </td>
-                  <td className="font-mono text-sm">{host.version_number != null ? `v${host.version_number}` : "—"}</td>
-                  <td className="font-mono">{host.score == null ? "—" : `${host.score}%`}</td>
-                  <td className="font-mono text-sm">
-                    {host.score == null
-                      ? "—"
-                      : `${host.present_event_count ?? 0} / ${host.required_event_count ?? 0}`}
-                  </td>
-                  <td className="text-right">
-                    <Link className="text-sm text-accent underline" to={`/oac?host=${host.host_id}`}>
-                      Детали
-                    </Link>
-                    {host.run_id && (
-                      <>
-                        {" · "}
-                        <Link className="text-sm text-accent underline" to={`/analyses/${host.run_id}`}>
-                          Анализ
+              {visibleHosts.map((host: any) => {
+                const missing = missingEventIds(host);
+                return (
+                  <Fragment key={host.host_id}>
+                    <tr>
+                      <td className="font-medium">
+                        <Link className="text-accent underline" to={`/oac?host=${host.host_id}`}>
+                          {host.hostname}
                         </Link>
-                      </>
+                      </td>
+                      <td>
+                        <select
+                          className="input py-1 text-sm"
+                          value={host.oac_role || "standalone"}
+                          disabled={busy || !can("hosts.write")}
+                          onChange={(e) => saveHostRole(host.host_id, e.target.value)}
+                        >
+                          <option value="domain_controller">Контроллер домена</option>
+                          <option value="domain_member">ПК в домене</option>
+                          <option value="standalone">ПК не в домене</option>
+                        </select>
+                      </td>
+                      <td className="font-mono text-sm">{host.version_number != null ? `v${host.version_number}` : "—"}</td>
+                      <td className="font-mono">{host.score == null ? "—" : `${host.score}%`}</td>
+                      <td className="font-mono text-sm">
+                        {host.score == null
+                          ? "—"
+                          : `${host.present_event_count ?? 0} / ${host.required_event_count ?? 0}`}
+                      </td>
+                      <td className="text-right">
+                        <Link className="text-sm text-accent underline" to={`/oac?host=${host.host_id}`}>
+                          Детали
+                        </Link>
+                        {host.run_id && (
+                          <>
+                            {" · "}
+                            <Link className="text-sm text-accent underline" to={`/analyses/${host.run_id}`}>
+                              Анализ
+                            </Link>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                    {showHostEvents && (
+                      <tr>
+                        <td colSpan={6} className="bg-paper-50 font-mono text-xs text-ink-600 dark:bg-ink-900 dark:text-paper-300">
+                          {missing.length ? `Нет Event ID: ${missing.join(", ")}` : "Недостающих Event ID нет."}
+                        </td>
+                      </tr>
                     )}
+                  </Fragment>
+                );
+              })}
+              {!visibleHosts.length && (
+                <tr>
+                  <td colSpan={6} className="text-sm text-ink-600 dark:text-paper-300">
+                    В этой выборке хостов нет.
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
       )}
 
       {!isOrg && categories.length > 0 && (
-        <div className="panel overflow-x-auto">
+        <div ref={resultRef} className="panel overflow-x-auto">
+          {hostCard && hostCard !== "host" && (
+            <div className="border-b border-paper-200 px-4 py-3 text-sm dark:border-ink-700">
+              {hostCard === "score" && (
+                <span>
+                  Оценка {score == null ? "—" : `${score}%`}: {data.present_event_count ?? 0} из{" "}
+                  {data.required_event_count ?? 0} Event ID.
+                </span>
+              )}
+              {hostCard === "present" && (
+                <span>
+                  Найденные Event ID:{" "}
+                  {[...new Set(categories.flatMap((category) => category.present_event_ids || []))].sort((a, b) => a - b).join(", ") || "нет"}
+                </span>
+              )}
+              {hostCard === "missing" && (
+                <span>
+                  Недостающие Event ID:{" "}
+                  {[...new Set(categories.flatMap((category) => category.missing_event_ids || []))].sort((a, b) => a - b).join(", ") || "нет"}
+                </span>
+              )}
+            </div>
+          )}
           <table className="data-table">
             <thead>
               <tr>
@@ -332,7 +476,7 @@ export default function OacCompliancePage() {
               </tr>
             </thead>
             <tbody>
-              {categories.map((cat) => (
+              {visibleCategories.map((cat) => (
                 <tr key={cat.id}>
                   <td>
                     <div className="font-medium">{cat.title}</div>
@@ -353,8 +497,9 @@ export default function OacCompliancePage() {
                   </td>
                   <td className="font-mono text-xs">{cat.present_event_ids?.join(", ") || "—"}</td>
                   <td className="font-mono text-xs text-ink-600 dark:text-paper-300">
-                    {cat.missing_event_ids?.slice(0, 12).join(", ") || "—"}
-                    {(cat.missing_event_ids?.length || 0) > 12 ? "…" : ""}
+                    {hostCard === "missing"
+                      ? cat.missing_event_ids?.join(", ") || "—"
+                      : `${cat.missing_event_ids?.slice(0, 12).join(", ") || "—"}${(cat.missing_event_ids?.length || 0) > 12 ? "…" : ""}`}
                   </td>
                 </tr>
               ))}
