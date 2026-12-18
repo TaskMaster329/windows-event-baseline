@@ -13,11 +13,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/install-root.sh"
 
-if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
+# Keep live git/deb root (same rule as apply-update). Optional: EA_MIGRATE_ROOT=1.
+if [[ "${EA_MIGRATE_ROOT:-0}" == "1" && -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
   ea_stop_services
   ROOT="$(ea_migrate_legacy_root "$EA_DEFAULT_ROOT")"
 else
-  ROOT="$(ea_resolve_root)"
+  ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  if [[ -L "$ROOT" ]]; then
+    ROOT="$(readlink -f "$ROOT" 2>/dev/null || printf '%s' "$ROOT")"
+  fi
 fi
 export EA_INSTALL_DIR="$ROOT" WEBA_INSTALL_DIR="$ROOT"
 DEPLOY="${ROOT}/deploy"
