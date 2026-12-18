@@ -103,8 +103,12 @@ def upgrade() -> None:
     if "application_settings" in _tables():
         bind.execute(
             sa.text(
-                "INSERT INTO application_settings (key, value) "
-                "VALUES ('product_lineage', '{\"lineage\": \"weba\", \"default_platform\": \"windows\"}'::json) "
+                "INSERT INTO application_settings (key, value, updated_at) "
+                "VALUES ("
+                "  'product_lineage', "
+                "  '{\"lineage\": \"weba\", \"default_platform\": \"windows\"}'::json, "
+                "  now()"
+                ") "
                 "ON CONFLICT (key) DO NOTHING"
             )
         )
