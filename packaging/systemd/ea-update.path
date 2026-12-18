@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Event Analyzer update requests
+
+[Path]
+PathChanged=/opt/ea/data/update.requested
+Unit=ea-update.service
+
+[Install]
+WantedBy=multi-user.target
+Alias=weba-update.path

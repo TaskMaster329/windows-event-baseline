@@ -150,15 +150,15 @@ export default function UpdatesPage() {
         {updateFailed && (
           <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
             Прошлый апдейт завершился с ошибкой. Нажмите Hard update или на хосте:{" "}
-            <span className="font-mono">sudo /opt/weba/scripts/hard-update.sh</span>
+            <span className="font-mono">sudo /opt/ea/scripts/hard-update.sh</span>
           </div>
         )}
         {message && <div className="text-sm text-emerald-700 dark:text-emerald-400">{message}</div>}
         {error && <div className="text-sm text-red-600">{error}</div>}
         <p className="text-xs text-ink-600 dark:text-paper-300">
-          Обычное: <span className="font-mono">sudo /opt/weba/scripts/manual-update.sh</span>
+          Обычное: <span className="font-mono">sudo /opt/ea/scripts/manual-update.sh</span>
           {" · "}
-          Жёсткое: <span className="font-mono">sudo /opt/weba/scripts/hard-update.sh</span>
+          Жёсткое: <span className="font-mono">sudo /opt/ea/scripts/hard-update.sh</span>
         </p>
       </div>
     </div>

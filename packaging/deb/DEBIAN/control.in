@@ -7,10 +7,11 @@ Maintainer: TaskMaster329 <taskmaster329@users.noreply.github.com>
 Depends: openssl, ca-certificates, adduser
 Recommends: docker-ce | docker.io
 Homepage: https://github.com/TaskMaster329/windows-event-baseline
-Description: WEBA — Windows Event Baseline Compliance Analyzer (offline)
- SOC tool for Windows Event Log coverage / baseline compliance.
+Description: Event Analyzer (WEBA/LEBA) — offline appliance
+ SOC tool for Windows/Linux event baseline compliance (Event Analyzer).
+ Continues the WEBA package lineage; install path is /opt/ea.
  .
  This package is built for air-gapped hosts: it ships pre-built
- container images under /opt/weba/offline/images and does not need
+ container images under /opt/ea/offline/images and does not need
  GitHub, Docker Hub, or apt network access at install time
  (optional Docker Engine .debs may be bundled in offline/docker-debs).

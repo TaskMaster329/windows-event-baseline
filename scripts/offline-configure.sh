@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Write first-boot config for offline/.deb installs (idempotent).
-# Usage: offline-configure.sh [/opt/weba]
+# Usage: offline-configure.sh [/opt/ea]
 set -euo pipefail
 
-INSTALL_DIR="${1:-/opt/weba}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/install-root.sh"
+
+INSTALL_DIR="${1:-$(ea_resolve_root)}"
+# Migrate leftover runtime from legacy path when packaging landed on /opt/ea.
+if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" && "$INSTALL_DIR" == "$EA_DEFAULT_ROOT" ]]; then
+  INSTALL_DIR="$(ea_migrate_legacy_root "$EA_DEFAULT_ROOT")"
+fi
+export EA_INSTALL_DIR="$INSTALL_DIR"
+export WEBA_INSTALL_DIR="$INSTALL_DIR"
+
 WEBA_PORT="${WEBA_PORT:-443}"
 WEBA_HTTP_PORT="${WEBA_HTTP_PORT:-80}"
 PUBLIC_HOST="${WEBA_PUBLIC_HOST:-}"
@@ -86,17 +97,8 @@ fi
 
 WEBA_PUBLIC_HOST="$host" bash "$INSTALL_DIR/scripts/ensure-tls-cert.sh"
 
-# systemd units
 if [[ -d /etc/systemd/system ]]; then
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba.service" /etc/systemd/system/weba.service
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.service" /etc/systemd/system/weba-update.service
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.path" /etc/systemd/system/weba-update.path
-  if [[ "$INSTALL_DIR" != "/opt/weba" ]]; then
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba.service
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba-update.service
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba-update.path
-  fi
-  systemctl daemon-reload
+  ea_install_systemd_units "$INSTALL_DIR"
 fi
 
 echo "configured host=${host} port=${WEBA_PORT} dir=${INSTALL_DIR}"

@@ -47,8 +47,8 @@ export default function MatrixPage() {
       <div>
         <h1 className="text-2xl font-semibold">Сводный режим</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Организация: {data.organization?.name || "—"}. Слева — хосты, сверху — уникальные Event ID из последних
-          загрузок.
+          Организация: {data.organization?.name || "—"}. Слева — Linux-хосты, сверху — уникальные идентификаторы событий
+          из последних загрузок.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -65,7 +65,7 @@ export default function MatrixPage() {
       </div>
       {!(data.columns || data.event_ids).length ? (
         <div className="panel p-5 text-sm text-slate-600 dark:text-slate-400">
-          Пока нет загруженных Event ID. <Link className="text-accent underline" to="/upload">Загрузите CSV</Link>.
+          Пока нет загруженных событий. <Link className="text-accent underline" to="/clickhouse">Загрузите из ClickHouse</Link>.
         </div>
       ) : (
         <div className="panel overflow-auto">
@@ -79,7 +79,7 @@ export default function MatrixPage() {
                   <th
                     key={column.key}
                     className="border-b border-paper-200 px-2 py-2 text-center font-mono text-xs dark:border-ink-700"
-                    title={column.channel ? `${column.event_id} ${column.channel}` : `Event ID ${column.event_id}`}
+                    title={column.channel ? `${column.event_id} ${column.channel}` : `Событие ${column.event_id}`}
                   >
                     <div>{column.event_id}</div>
                     {column.channel ? <div className="max-w-[7rem] truncate font-sans font-normal">{column.channel}</div> : null}

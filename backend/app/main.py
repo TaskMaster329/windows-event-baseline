@@ -31,7 +31,7 @@ def run_migrations() -> None:
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
-    log = logging.getLogger("weba.startup")
+    log = logging.getLogger("ea.startup")
     data_root()
     backup_root()
     try:
@@ -51,7 +51,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Windows Event Baseline Compliance Analyzer",
+    title="Event Analyzer",
     version=get_settings().app_version,
     lifespan=lifespan,
 )
@@ -67,4 +67,4 @@ app.include_router(router, prefix="/api")
 
 @app.get("/")
 def root() -> dict:
-    return {"name": "Windows Event Baseline Compliance Analyzer", "version": get_settings().app_version}
+    return {"name": "Event Analyzer", "version": get_settings().app_version}

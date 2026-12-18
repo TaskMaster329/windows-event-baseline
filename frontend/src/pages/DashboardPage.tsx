@@ -49,7 +49,7 @@ export default function DashboardPage() {
     { label: "Средний Score", value: scoreLabel(data.average_compliance), to: "/matrix" },
     { label: "Critical Missing", value: data.critical_missing_total, to: "/hosts" },
     { label: "High Missing", value: data.high_missing_total, to: "/hosts" },
-    { label: "Unknown Event ID", value: data.unknown_total, to: "/events" },
+    { label: "Неизвестные события", value: data.unknown_total, to: "/events" },
     { label: "С ухудшением", value: data.hosts_with_regression, to: "/history" },
   ];
 
@@ -58,7 +58,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">Dashboard</h1>
-          <p className="page-subtitle">Обзор полноты сбора Windows Event Logs по хостам.</p>
+          <p className="page-subtitle">Обзор хостов. Пункты ОАЦ те же, привязка событий Linux будет задана отдельно.</p>
         </div>
         <OacButton className="btn-primary" />
       </div>
@@ -100,7 +100,7 @@ export default function DashboardPage() {
               <XAxis dataKey="name" hide />
               <YAxis domain={[0, 100]} />
               <Tooltip />
-              <Bar dataKey="score" fill="#0D9488" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="score" fill="var(--accent)" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

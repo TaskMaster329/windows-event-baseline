@@ -79,14 +79,8 @@ export default function HostDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <OacButton to={`/oac?host=${host.id}`} />
-          <Link className="btn-ghost" to={`/siem?host=${host.id}`}>
-            Из SIEM
-          </Link>
-          <Link className="btn-ghost" to={`/clickhouse?host=${host.id}`}>
+          <Link className="btn-primary" to={`/clickhouse?host=${host.id}`}>
             Из ClickHouse
-          </Link>
-          <Link className="btn-primary" to={`/upload?host=${host.id}`}>
-            Загрузить CSV
           </Link>
         </div>
       </div>
@@ -121,7 +115,7 @@ export default function HostDetailPage() {
             <div className="text-sm text-ink-600 dark:text-paper-300">
               <DetailRow label="OS" value={host.os_version || "—"} />
               <DetailRow label="SIEM HOST_IP" value={host.siem_host_ip || "—"} />
-              <DetailRow label="Профили" value={host.profiles.map((p: any) => p.name).join(", ") || "—"} />
+              <DetailRow label="ОС" value={host.profiles.map((p: any) => p.name).join(", ") || "—"} />
               <DetailRow label="Роль ОАЦ" value={oacRoleLabel(host.oac_role_effective, !host.oac_role)} />
               <DetailRow
                 label="Последний анализ"
@@ -206,9 +200,9 @@ export default function HostDetailPage() {
             Роль для сетки ОАЦ
             <select className="input mt-1 max-w-xs" value={oacRole} onChange={(e) => setOacRole(e.target.value)}>
               <option value="">По профилю</option>
-              <option value="domain_controller">Контроллер домена</option>
-              <option value="domain_member">ПК в домене</option>
-              <option value="standalone">ПК не в домене</option>
+              <option value="domain_controller">Центральный сервер</option>
+              <option value="domain_member">Узел в инфраструктуре</option>
+              <option value="standalone">Автономный хост</option>
             </select>
           </label>
           <label className="text-sm md:col-span-2">
@@ -216,7 +210,7 @@ export default function HostDetailPage() {
             <textarea className="input mt-1" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
           <div className="md:col-span-2">
-            <div className="mb-2 text-sm">Baseline-профили</div>
+            <div className="mb-2 text-sm">ОС</div>
             <div className="flex flex-wrap gap-2">
               {profiles.map((profile) => {
                 const active = selected.includes(profile.code);
@@ -250,7 +244,11 @@ export default function HostDetailPage() {
 
 function oacRoleLabel(role: string | null | undefined, inferred = false) {
   const name =
-    role === "domain_controller" ? "Контроллер домена" : role === "domain_member" ? "ПК в домене" : "ПК не в домене";
+    role === "domain_controller"
+      ? "Центральный сервер"
+      : role === "domain_member"
+        ? "Узел в инфраструктуре"
+        : "Автономный хост";
   return inferred ? `${name} (по профилю)` : name;
 }
 

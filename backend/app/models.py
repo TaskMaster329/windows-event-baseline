@@ -76,14 +76,22 @@ class OrgMembership(Base):
 class Host(Base):
     __tablename__ = "hosts"
     __table_args__ = (
-        UniqueConstraint("organization_id", "hostname_normalized", name="uq_org_hostname"),
+        UniqueConstraint(
+            "organization_id",
+            "hostname_normalized",
+            "platform",
+            name="uq_org_hostname_platform",
+        ),
         Index("ix_hosts_org_hostname", "organization_id", "hostname_normalized"),
+        Index("ix_hosts_platform", "platform"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     hostname: Mapped[str] = mapped_column(String(255), nullable=False)
     hostname_normalized: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # Event Analyzer mode: linux (LEBA) or windows (WEBA).
+    platform: Mapped[str] = mapped_column(String(16), nullable=False, default="windows")
     os_version: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
     # IPv4/IPv6 used as eventsource_ipv4 in SIEM KQL (HOST_IP).
@@ -100,11 +108,13 @@ class Host(Base):
 
 class BaselineProfile(Base):
     __tablename__ = "baseline_profiles"
+    __table_args__ = (Index("ix_baseline_profiles_platform", "platform"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
+    platform: Mapped[str] = mapped_column(String(16), nullable=False, default="windows")
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
     current_version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

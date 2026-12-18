@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import BaselineProfile, BaselineRequirement, BaselineVersion, EventCatalog, MitreTechnique
+from app.models import (
+    BaselineProfile,
+    BaselineRequirement,
+    BaselineVersion,
+    EventCatalog,
+    HostProfileAssignment,
+    MitreTechnique,
+)
 from app.seed_data import EVENTS, MITRE, PROFILES
 from app.services.audit import write_audit
 from app.services.auth import bootstrap_auth
@@ -29,7 +36,11 @@ def _snapshot_requirements(reqs: list[BaselineRequirement]) -> list[dict]:
 
 
 def seed_database(db: Session) -> dict:
+    seen_mitre: set[str] = set()
     for technique_id, name, tactic, description, notes, url in MITRE:
+        if technique_id in seen_mitre:
+            continue
+        seen_mitre.add(technique_id)
         existing = db.get(MitreTechnique, technique_id)
         if existing is None:
             db.add(
@@ -91,14 +102,46 @@ def seed_database(db: Session) -> dict:
 
     db.flush()
 
+    # Убрать встроенные строки каталога, которых больше нет в seed_data.EVENTS.
+    wanted_catalog = {(item["event_id"], item["channel"], item["provider"]) for item in EVENTS}
+    stale_catalog = [
+        row
+        for key, row in catalog_map.items()
+        if row.is_builtin and key not in wanted_catalog
+    ]
+    if stale_catalog:
+        stale_ids = [row.id for row in stale_catalog]
+        db.execute(delete(BaselineRequirement).where(BaselineRequirement.catalog_id.in_(stale_ids)))
+        for row in stale_catalog:
+            db.delete(row)
+            catalog_map.pop((row.event_id, row.channel, row.provider), None)
+        db.flush()
+
+    wanted = {code for code, _, _, _platform in PROFILES}
+    stale = list(
+        db.scalars(
+            select(BaselineProfile).where(
+                BaselineProfile.is_builtin.is_(True),
+                BaselineProfile.code.not_in(wanted),
+            )
+        ).all()
+    )
+    if stale:
+        stale_ids = [profile.id for profile in stale]
+        db.execute(delete(HostProfileAssignment).where(HostProfileAssignment.profile_id.in_(stale_ids)))
+        for profile in stale:
+            db.delete(profile)
+        db.flush()
+
     profiles: dict[str, BaselineProfile] = {}
-    for code, name, description in PROFILES:
+    for code, name, description, platform in PROFILES:
         profile = db.scalar(select(BaselineProfile).where(BaselineProfile.code == code))
         if profile is None:
             profile = BaselineProfile(
                 code=code,
                 name=name,
                 description=description,
+                platform=platform,
                 is_builtin=True,
                 current_version=1,
             )
@@ -107,6 +150,7 @@ def seed_database(db: Session) -> dict:
         else:
             profile.name = name
             profile.description = description
+            profile.platform = platform
             profile.is_builtin = True
         profiles[code] = profile
 

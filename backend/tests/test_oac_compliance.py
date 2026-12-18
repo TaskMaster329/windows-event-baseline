@@ -1,167 +1,102 @@
 from app.services.oac_compliance import (
     OAC_REQUIRED_EVENT_IDS,
-    evaluate_detected,
+    evaluate_rules,
     oac_catalog,
     resolve_oac_role,
 )
 
-EXPECTED_EVENT_IDS = [
-    4608,
-    4826,
-    12,
-    13,
-    41,
-    1074,
-    6005,
-    6006,
-    6008,
-    4688,
-    4689,
-    1,
-    6416,
-    1033,
-    1034,
-    11707,
-    11728,
-    4624,
-    4625,
-    4634,
-    4647,
-    21,
-    25,
-    4771,
-    4776,
-    4778,
-    4779,
-    4672,
-    4673,
-    4720,
-    4722,
-    4726,
-    4738,
-    4725,
-    4740,
-    4723,
-    4724,
-    4741,
-    4728,
-    4732,
-    4756,
-    4656,
-    4674,
-    4698,
-    4699,
-    4700,
-    4701,
-    4702,
-    7045,
-    4697,
-    7000,
-    7001,
-    7009,
-    7011,
-    7023,
-    7031,
-    7034,
-    7036,
-    5447,
-    4946,
-    4947,
-    4948,
-    4949,
-    4950,
-    4954,
-    4956,
-    4957,
-    4958,
-    4819,
-    4719,
-    6144,
-    6145,
-    22,
-]
 
-
-def test_oac_catalog_has_sources_and_categories():
+def test_oac_catalog_is_linux_rule_oriented():
     catalog = oac_catalog()
     assert catalog["clause"] == "3.1"
+    assert catalog["scope"] == "linux_os"
+    assert "Linux" in catalog["description"] or "SIEM" in catalog["description"]
+    assert "Windows" not in catalog["description"]
     assert len(catalog["sources"]) >= 2
     assert len(catalog["categories"]) >= 10
     assert {s["id"] for s in catalog["sources"]} >= {"130", "98"}
+    for category in catalog["categories"]:
+        assert category["event_ids"] == []
+        assert "Windows" not in (category.get("notes") or "")
+        assert "Sysmon" not in (category.get("notes") or "")
+        assert "Event ID" not in (category.get("notes") or "")
 
 
-def test_oac_required_event_ids_match_customer_list():
-    assert list(OAC_REQUIRED_EVENT_IDS) == EXPECTED_EVENT_IDS
+def test_oac_required_event_ids_empty_for_linux_rule_mode():
+    assert list(OAC_REQUIRED_EVENT_IDS) == []
 
 
-def test_evaluate_detected_all_gap_when_empty():
-    result = evaluate_detected([])
-    assert result["covered_count"] == 0
-    assert result["gap_count"] == result["category_count"]
-    assert result["score"] == 0.0
+def test_unknown_group_is_rejected():
+    from app.services.oac_compliance import normalize_rule_map
+    import pytest
+
+    with pytest.raises(ValueError):
+        normalize_rule_map(
+            {
+                "groups": [{"id": "grp-auth", "name": "Вход", "rules": ["[custom] Failed login"]}],
+                "bindings": {"os.authentication": ["missing"]},
+            }
+        )
 
 
-def test_evaluate_detected_covers_auth_category():
-    result = evaluate_detected([4624, 4625, 4672, 4720])
-    by_id = {c["id"]: c for c in result["categories"]}
-    assert by_id["os.authentication"]["status"] == "covered"
-    assert by_id["os.privileged"]["status"] == "covered"
-    assert by_id["os.account_mgmt"]["status"] == "covered"
-    assert by_id["os.dns"]["status"] == "gap"
-    assert result["covered_count"] >= 3
-    assert result["present_event_count"] == 4
-    assert result["score"] == round(100.0 * 4 / result["required_event_count"], 2)
-    assert result["score"] < round(100.0 * result["covered_count"] / result["category_count"], 2)
+def test_group_rules_expand_onto_the_oac_item_ok():
+    from app.services.oac_compliance import expand_rule_map, normalize_rule_map
+
+    rule_map = normalize_rule_map(
+        {
+            "groups": [
+                {"id": "grp-auth", "name": "Вход", "rules": ["[custom] Failed login", "[custom] Failed login"]},
+                {"id": "grp-priv", "name": "Привилегии", "rules": ["[98] Escalate privilege copy"]},
+            ],
+            "bindings": {"os.authentication": ["grp-auth"], "os.privileged": ["grp-priv"]},
+        }
+    )
+    flat = expand_rule_map(rule_map)
+    assert flat["os.authentication"] == ["[custom] Failed login"]
+    assert flat["os.privileged"] == ["[98] Escalate privilege copy"]
+    result = evaluate_rules(flat["os.authentication"], bindings=flat)
+    auth = next(cat for cat in result["categories"] if cat["id"] == "os.authentication")
+    assert auth["status"] == "covered"
 
 
-def test_full_customer_list_covers_all_categories():
-    result = evaluate_detected(EXPECTED_EVENT_IDS)
-    assert result["gap_count"] == 0
-    assert result["covered_count"] == result["category_count"]
+def test_saved_binding_replaces_the_default_rule():
+    from app.services.oac_compliance import normalize_rule_bindings
+
+    bindings = normalize_rule_bindings({"os.authentication": ["[custom] Failed login"]})
+    result = evaluate_rules(["[custom] Failed login"], bindings=bindings)
+    auth = next(cat for cat in result["categories"] if cat["id"] == "os.authentication")
+    privileged = next(cat for cat in result["categories"] if cat["id"] == "os.privileged")
+    assert auth["status"] == "covered"
+    assert privileged["status"] == "not_bound"
     assert result["score"] == 100.0
 
 
-def test_4608_is_required_for_every_role():
-    assert 4608 in OAC_REQUIRED_EVENT_IDS
-    for role in ("domain_controller", "domain_member", "standalone"):
-        result = evaluate_detected([], role=role)
-        missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
-        assert 4608 in missing
+def test_escalate_privilege_rule_covers_only_privileged_item():
+    bindings = {"os.privileged": ["[98] Escalate privilege copy"]}
+    present = evaluate_rules(["[98] Escalate privilege copy"], bindings=bindings)
+    privileged = next(cat for cat in present["categories"] if cat["id"] == "os.privileged")
+    assert privileged["status"] == "covered"
+    assert privileged["present_event_ids"] == ["[98] Escalate privilege copy"]
+    assert present["score"] == 100.0
+    others = [cat for cat in present["categories"] if cat["id"] != "os.privileged"]
+    assert others
+    assert {cat["status"] for cat in others} == {"not_bound"}
+
+    missing = evaluate_rules([], bindings=bindings)
+    privileged = next(cat for cat in missing["categories"] if cat["id"] == "os.privileged")
+    assert privileged["status"] == "gap"
+    assert missing["score"] == 0.0
 
 
-def test_4609_is_not_an_oac_requirement():
-    assert 4609 not in OAC_REQUIRED_EVENT_IDS
-    for role in ("domain_controller", "domain_member", "standalone"):
-        result = evaluate_detected([4609], role=role)
-        missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
-        required = {eid for cat in result["categories"] for eid in cat["event_ids"]}
-        assert 4609 not in missing
-        assert 4609 not in required
-        assert result["present_event_count"] == 0
+def test_fixed_product_bindings_cover_linux_rules():
+    from app.services.oac_compliance import OAC_RULE_BINDINGS, bound_rule_names, oac_catalog
 
-
-def test_standalone_does_not_require_domain_events():
-    result = evaluate_detected([], role="standalone")
-    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
-    for eid in (4771, 4741, 4728, 4756, 4819, 6144, 6145):
-        assert eid not in missing
-    assert 4719 in missing
-    assert 4624 in missing
-    assert result["required_event_count"] < len(OAC_REQUIRED_EVENT_IDS)
-
-
-def test_domain_member_keeps_gpo_events_and_drops_dc_only():
-    result = evaluate_detected([], role="domain_member")
-    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
-    assert {6144, 6145, 4819} <= missing
-    for eid in (4771, 4741, 4728, 4756):
-        assert eid not in missing
-
-
-def test_domain_controller_requires_domain_events():
-    result = evaluate_detected([], role="domain_controller")
-    missing = {eid for cat in result["categories"] for eid in cat["missing_event_ids"]}
-    assert {4771, 4741, 4728, 4756, 4819, 6144, 6145} <= missing
+    assert len(bound_rule_names()) >= 60
+    assert OAC_RULE_BINDINGS["os.privileged"][0] == "[98] Escalate privilege copy"
+    catalog = oac_catalog()
+    assert catalog["rule_count"] == len(bound_rule_names())
+    privileged = next(cat for cat in catalog["categories"] if cat["id"] == "os.privileged")
+    assert "[98] Escalate privilege copy" in privileged["rules"]
 
 
 def test_role_comes_from_saved_value_or_profile():
@@ -169,3 +104,11 @@ def test_role_comes_from_saved_value_or_profile():
     assert resolve_oac_role(None, ["member_server", "file_server"]) == "domain_member"
     assert resolve_oac_role(None, ["dns_server", "domain_controller"]) == "domain_controller"
     assert resolve_oac_role("standalone", ["domain_controller"]) == "standalone"
+
+
+def test_role_labels_are_linux_worded():
+    from app.services.oac_compliance import OAC_ROLE_LABELS
+
+    assert OAC_ROLE_LABELS["standalone"] == "Автономный хост"
+    assert "домен" not in " ".join(OAC_ROLE_LABELS.values()).lower()
+    assert "Windows" not in " ".join(OAC_ROLE_LABELS.values())

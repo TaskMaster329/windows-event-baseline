@@ -40,13 +40,13 @@ export default function HostsPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="page-title">Хосты</h1>
-          <p className="page-subtitle">Повторная загрузка CSV создаёт новую версию анализа, а не новый хост.</p>
+          <p className="page-subtitle">Повторный запрос ClickHouse создаёт новую версию анализа, а не новый хост.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <OacButton />
           {can("upload.run") && (
-            <Link className="btn-primary" to="/upload">
-              Загрузить CSV
+            <Link className="btn-primary" to="/clickhouse">
+              ClickHouse
             </Link>
           )}
           <input className="input max-w-sm" placeholder="Поиск hostname / profile" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -106,8 +106,8 @@ export default function HostsPage() {
                 <td colSpan={can("hosts.delete") ? 9 : 8} className="text-center text-ink-600">
                   Хостов нет —{" "}
                   {can("upload.run") && (
-                    <button type="button" className="text-accent underline" onClick={() => navigate("/upload")}>
-                      загрузите CSV
+                    <button type="button" className="text-accent underline" onClick={() => navigate("/clickhouse")}>
+                      загрузите из ClickHouse
                     </button>
                   )}
                 </td>

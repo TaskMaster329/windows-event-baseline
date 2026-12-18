@@ -2,7 +2,26 @@
 # Host-side updater triggered when data/update.requested appears.
 set -euo pipefail
 
-ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/install-root.sh"
+
+# One-shot /opt/weba → /opt/ea before touching compose/git state.
+if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
+  ea_stop_services
+  NEW_ROOT="$(ea_migrate_legacy_root "$EA_DEFAULT_ROOT")"
+  export EA_INSTALL_DIR="$NEW_ROOT"
+  export WEBA_INSTALL_DIR="$NEW_ROOT"
+  if [[ "${EA_UPDATE_REEXEC:-}" != "1" && -f "$NEW_ROOT/scripts/apply-update.sh" ]]; then
+    export EA_UPDATE_REEXEC=1
+    exec /bin/bash "$NEW_ROOT/scripts/apply-update.sh"
+  fi
+fi
+
+ROOT="$(ea_resolve_root)"
+export EA_INSTALL_DIR="$ROOT"
+export WEBA_INSTALL_DIR="$ROOT"
+
 MARKER="${ROOT}/data/update.requested"
 PROGRESS="${ROOT}/data/update.progress"
 LOG="${ROOT}/data/update.log"
@@ -22,19 +41,8 @@ fix_script_perms() {
 }
 
 refresh_systemd_units() {
-  local unit_src="${ROOT}/packaging/systemd"
-  [[ -d "$unit_src" ]] || return 0
-  install -m 0644 "${unit_src}/weba.service" /etc/systemd/system/weba.service
-  install -m 0644 "${unit_src}/weba-update.service" /etc/systemd/system/weba-update.service
-  install -m 0644 "${unit_src}/weba-update.path" /etc/systemd/system/weba-update.path
-  if [[ "$ROOT" != "/opt/weba" ]]; then
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba.service
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.service
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.path
-  fi
-  systemctl daemon-reload || true
-  systemctl enable weba-update.path >/dev/null 2>&1 || true
-  echo "systemd_units=refreshed"
+  ea_install_systemd_units "$ROOT"
+  systemctl enable ea-update.path >/dev/null 2>&1 || true
 }
 
 set_progress() {
@@ -63,7 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==== $(date -Is) update start ===="
+echo "==== $(date -Is) update start root=${ROOT} ===="
 set_progress 5 queued "Host apply started"
 
 TARGET_VERSION=""
@@ -141,9 +149,9 @@ if [[ -d "$ROOT/.git" ]]; then
   fi
 
   CHECKOUT_REF=""
-  if [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1; then
+  if [[ -n "$TARGET_VERSION" && git -C "$ROOT" rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1 ]]; then
     CHECKOUT_REF="v${TARGET_VERSION}"
-  elif [[ -n "$TARGET_VERSION" ]] && git -C "$ROOT" rev-parse "${TARGET_VERSION}" >/dev/null 2>&1; then
+  elif [[ -n "$TARGET_VERSION" && git -C "$ROOT" rev-parse "${TARGET_VERSION}" >/dev/null 2>&1 ]]; then
     CHECKOUT_REF="${TARGET_VERSION}"
   fi
 
@@ -209,8 +217,10 @@ if [[ -f "$DEPLOY/.env" ]]; then
   fi
 fi
 
-set_progress 75 restart "Restarting weba service"
-if systemctl is-active --quiet weba.service 2>/dev/null; then
+set_progress 75 restart "Restarting ea service"
+if systemctl is-active --quiet ea.service 2>/dev/null || systemctl is-enabled --quiet ea.service 2>/dev/null; then
+  systemctl restart ea.service
+elif systemctl is-active --quiet weba.service 2>/dev/null; then
   systemctl restart weba.service
 else
   docker compose --env-file .env up -d --remove-orphans
@@ -241,7 +251,9 @@ if [[ "$ok" != "1" ]]; then
     git -C "$ROOT" checkout -q "$(cat "$ROOT/data/installed.commit.bak")" || true
     docker compose --env-file .env build || true
   fi
-  systemctl restart weba.service 2>/dev/null || docker compose --env-file .env up -d --remove-orphans || true
+  systemctl restart ea.service 2>/dev/null \
+    || systemctl restart weba.service 2>/dev/null \
+    || docker compose --env-file .env up -d --remove-orphans || true
   exit 1
 fi
 

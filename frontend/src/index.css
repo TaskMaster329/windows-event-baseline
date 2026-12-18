@@ -11,16 +11,46 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/* Linux / LEBA — copper orange */
+:root,
+html[data-platform="linux"] {
   color-scheme: light dark;
   --surface: #ffffff;
   --surface-muted: #f3f6f8;
+  --accent: #c2410c;
+  --accent-soft: #ffedd5;
+  --accent-muted: #9a3412;
+  --accent-bright: #ea580c;
+  --accent-glow: #fdba74;
+  --ring: rgba(194, 65, 12, 0.35);
+  --accent-rgb: 194, 65, 12;
+  --accent-bright-rgb: 234, 88, 12;
+  --accent-muted-rgb: 154, 52, 18;
+}
+
+/* Windows / WEBA — teal */
+html[data-platform="windows"] {
+  --accent: #0d9488;
+  --accent-soft: #ccfbf1;
+  --accent-muted: #0f766e;
+  --accent-bright: #14b8a6;
+  --accent-glow: #5eead4;
   --ring: rgba(13, 148, 136, 0.35);
+  --accent-rgb: 13, 148, 136;
+  --accent-bright-rgb: 20, 184, 166;
+  --accent-muted-rgb: 15, 118, 110;
 }
 
 .dark {
   --surface: #0b1220;
   --surface-muted: #121a2a;
+}
+
+html[data-platform="linux"].dark {
+  --ring: rgba(234, 88, 12, 0.4);
+}
+
+html[data-platform="windows"].dark {
   --ring: rgba(20, 184, 166, 0.4);
 }
 
@@ -30,8 +60,8 @@ body {
   @apply font-sans antialiased text-ink-900 dark:text-paper-100;
   background-color: #f3f6f8;
   background-image:
-    radial-gradient(1200px 600px at 8% -10%, rgba(20, 184, 166, 0.09), transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, rgba(15, 118, 110, 0.06), transparent 50%),
+    radial-gradient(1200px 600px at 8% -10%, rgba(var(--accent-bright-rgb), 0.09), transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, rgba(var(--accent-muted-rgb), 0.06), transparent 50%),
     linear-gradient(180deg, #f7fafb 0%, #eef3f6 100%);
 }
 
@@ -39,13 +69,13 @@ body {
 html.dark body {
   background-color: #070b12;
   background-image:
-    radial-gradient(1000px 520px at 0% -10%, rgba(20, 184, 166, 0.12), transparent 55%),
-    radial-gradient(800px 480px at 100% 0%, rgba(13, 148, 136, 0.08), transparent 50%),
+    radial-gradient(1000px 520px at 0% -10%, rgba(var(--accent-bright-rgb), 0.12), transparent 55%),
+    radial-gradient(800px 480px at 100% 0%, rgba(var(--accent-rgb), 0.08), transparent 50%),
     linear-gradient(180deg, #070b12 0%, #0b1220 100%);
 }
 
 ::selection {
-  background: rgba(13, 148, 136, 0.22);
+  background: rgba(var(--accent-rgb), 0.22);
 }
 
 @layer components {
@@ -94,7 +124,11 @@ html.dark body {
 
   .stat-card {
     @apply panel relative overflow-hidden p-4 transition duration-200
-      hover:-translate-y-0.5 hover:border-accent/35 hover:shadow-lift;
+      hover:-translate-y-0.5 hover:shadow-lift;
+  }
+
+  .stat-card:hover {
+    border-color: rgba(var(--accent-rgb), 0.35);
   }
 
   .stat-card::after {
@@ -102,7 +136,7 @@ html.dark body {
     position: absolute;
     inset: auto 0 0 0;
     height: 2px;
-    background: linear-gradient(90deg, transparent, rgba(13, 148, 136, 0.55), transparent);
+    background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.55), transparent);
     opacity: 0;
     transition: opacity 0.2s ease;
   }
@@ -141,7 +175,11 @@ html.dark body {
   }
 
   .data-table tbody tr:hover {
-    @apply bg-accent-soft/40 dark:bg-ink-800/60;
+    background-color: rgba(var(--accent-rgb), 0.08);
+  }
+
+  .dark .data-table tbody tr:hover {
+    @apply bg-ink-800/60;
   }
 
   .tabs {
@@ -189,14 +227,18 @@ html.dark body {
     bottom: 20%;
     width: 3px;
     border-radius: 999px;
-    background: #14b8a6;
+    background: var(--accent-bright);
+  }
+
+  .sidebar-glow {
+    background: radial-gradient(600px 280px at 0% 0%, rgba(var(--accent-bright-rgb), 0.16), transparent 60%);
   }
 
   .login-shell {
     background-color: #070b12;
     background-image:
-      radial-gradient(900px 520px at 15% 20%, rgba(20, 184, 166, 0.22), transparent 55%),
-      radial-gradient(700px 420px at 85% 10%, rgba(13, 148, 136, 0.14), transparent 50%),
+      radial-gradient(900px 520px at 15% 20%, rgba(var(--accent-bright-rgb), 0.22), transparent 55%),
+      radial-gradient(700px 420px at 85% 10%, rgba(var(--accent-rgb), 0.14), transparent 50%),
       linear-gradient(160deg, #070b12 0%, #0b1220 45%, #101828 100%);
   }
 
@@ -212,7 +254,7 @@ html.dark body {
     width: 35%;
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, transparent, #0d9488 45%, #5eead4 55%, transparent);
+    background: linear-gradient(90deg, transparent, var(--accent) 45%, var(--accent-glow) 55%, transparent);
     animation: query-status-slide 1.15s ease-in-out infinite;
   }
 }
@@ -223,5 +265,81 @@ html.dark body {
   }
   100% {
     transform: translateX(340%);
+  }
+}
+
+/* Platform switch: SVG vector circle — sharp edge from the button. */
+.platform-wave {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: auto;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.platform-wave--fade {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.platform-wave__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  /* keep vectors crisp while animating */
+  shape-rendering: geometricPrecision;
+}
+
+.platform-wave__label {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  transform: translate(-50%, -46%);
+  color: #fff;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.22s ease, transform 0.28s ease;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.platform-wave__label.is-on {
+  opacity: 1;
+  transform: translate(-50%, -54%);
+}
+
+.platform-wave--fade .platform-wave__label {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
+.platform-wave__eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  opacity: 0.9;
+}
+
+.platform-wave__title {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platform-wave,
+  .platform-wave__label {
+    transition: none !important;
   }
 }

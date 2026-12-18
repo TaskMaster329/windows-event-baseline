@@ -9,11 +9,11 @@ from app.models import AnalysisRun, Host, HostProfileAssignment
 from app.services.analysis import serialize_host
 
 
-def build_org_matrix(db: Session, organization_id: str) -> dict:
+def build_org_matrix(db: Session, organization_id: str, platform: str = "linux") -> dict:
     hosts = list(
         db.scalars(
             select(Host)
-            .where(Host.organization_id == organization_id)
+            .where(Host.organization_id == organization_id, Host.platform == platform)
             .options(
                 selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
                 selectinload(Host.runs).selectinload(AnalysisRun.snapshot),

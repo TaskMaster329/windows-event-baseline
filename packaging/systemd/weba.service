@@ -1,5 +1,5 @@
 [Unit]
-Description=Windows Event Baseline Compliance Analyzer (WEBA)
+Description=Event Analyzer (compat unit name: weba → ea)
 Documentation=https://github.com/TaskMaster329/windows-event-baseline
 Requires=docker.service
 After=docker.service network-online.target
@@ -8,14 +8,13 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory=/opt/weba/deploy
-EnvironmentFile=-/opt/weba/deploy/.env
+WorkingDirectory=/opt/ea/deploy
+EnvironmentFile=-/opt/ea/deploy/.env
 TimeoutStartSec=600
 TimeoutStopSec=120
-# Always invoke via bash: git checkout may restore scripts without +x (mode 644).
-ExecStart=/bin/bash /opt/weba/scripts/systemd-exec.sh start
-ExecStop=/bin/bash /opt/weba/scripts/systemd-exec.sh stop
-ExecReload=/bin/bash /opt/weba/scripts/systemd-exec.sh reload
+ExecStart=/bin/bash /opt/ea/scripts/systemd-exec.sh start
+ExecStop=/bin/bash /opt/ea/scripts/systemd-exec.sh stop
+ExecReload=/bin/bash /opt/ea/scripts/systemd-exec.sh reload
 
 [Install]
 WantedBy=multi-user.target

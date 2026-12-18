@@ -1,4 +1,4 @@
-"""Direct ClickHouse HTTP source for Windows Event ID discovery.
+"""Direct ClickHouse HTTP source for Linux SIEM correlation-rule discovery.
 
 The SQL text is fixed. Callers only supply a validated host IP and a day window;
 database and table names come from settings and must be plain identifiers.
@@ -21,10 +21,11 @@ from app.config import get_settings
 from app.models import ApplicationSetting
 from app.services.siem import validate_days, validate_host_ip
 
-logger = logging.getLogger("weba.clickhouse")
+logger = logging.getLogger("leba.clickhouse")
 
 CLICKHOUSE_SETTING_KEY = "clickhouse"
 EVENT_ID_FIELD = "event_source_windows_event_event_id"
+RULE_NAME_FIELD = "log_source_siem_fields_siem_correlation_info_rule_name"
 CHANNEL_FIELD = "event_source_windows_event_channel"
 TENANT_SETTING = "SL_tenant_id"
 DEFAULT_DATABASE = "siem"
@@ -81,7 +82,12 @@ def normalize_base_url(value: str) -> str:
     return f"{parts.scheme}://{netloc}"
 
 
-def build_events_sql(database: str, table: str) -> str:
+def _sql_string(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def build_windows_events_sql(database: str, table: str) -> str:
+    """Windows Event ID + channel counts for WEBA mode."""
     db_name = validate_identifier(database, label="База")
     table_name = validate_identifier(table, label="Таблица")
     return (
@@ -97,6 +103,51 @@ def build_events_sql(database: str, table: str) -> str:
         f"GROUP BY {EVENT_ID_FIELD}, {CHANNEL_FIELD}\n"
         "ORDER BY total DESC\n"
         "LIMIT 10000\n"
+        "FORMAT JSON"
+    )
+
+
+def build_events_sql(database: str, table: str, rule_names: list[str] | None = None) -> str:
+    """Count bound correlation rules for one host (LEBA / Linux mode)."""
+    from app.services.oac_compliance import bound_rule_names
+
+    db_name = validate_identifier(database, label="База")
+    table_name = validate_identifier(table, label="Таблица")
+    names = list(bound_rule_names() if rule_names is None else rule_names)
+    if not names:
+        rule_filter = "0"
+    else:
+        rule_filter = f"{RULE_NAME_FIELD} IN ({', '.join(_sql_string(name) for name in names)})"
+    return (
+        "SELECT\n"
+        f"    {RULE_NAME_FIELD} AS rule_name,\n"
+        "    count() AS total\n"
+        f"FROM {db_name}.{table_name}\n"
+        "WHERE eventsource_ipv4 = {ip:String}\n"
+        "  AND receive_timestamp >= now() - INTERVAL {days:UInt16} DAY\n"
+        f"  AND {rule_filter}\n"
+        "GROUP BY rule_name\n"
+        "ORDER BY total DESC\n"
+        "LIMIT 10000\n"
+        "FORMAT JSON"
+    )
+
+
+def build_rule_catalog_sql(database: str, table: str) -> str:
+    """Distinct correlation rule names for one host. Used by the temporary mapping page."""
+    db_name = validate_identifier(database, label="База")
+    table_name = validate_identifier(table, label="Таблица")
+    return (
+        "SELECT\n"
+        f"    {RULE_NAME_FIELD} AS rule_name,\n"
+        "    count() AS total\n"
+        f"FROM {db_name}.{table_name}\n"
+        "WHERE eventsource_ipv4 = {ip:String}\n"
+        "  AND receive_timestamp >= now() - INTERVAL {days:UInt16} DAY\n"
+        f"  AND {RULE_NAME_FIELD} != ''\n"
+        "GROUP BY rule_name\n"
+        "ORDER BY total DESC\n"
+        "LIMIT 500\n"
         "FORMAT JSON"
     )
 
@@ -265,6 +316,31 @@ def parse_event_rows(payload: Any) -> list[dict[str, Any]]:
     return events
 
 
+def parse_rule_rows(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        raise ValueError("Неожиданный ответ ClickHouse: ожидался JSON-объект.")
+    rows = payload.get("data")
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise ValueError("Неожиданный ответ ClickHouse: поле data не является массивом.")
+    rules: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("rule_name") or "").strip()
+        if not name or name in seen:
+            continue
+        try:
+            total = int(row.get("total") or 0)
+        except (TypeError, ValueError):
+            continue
+        seen.add(name)
+        rules.append({"rule_name": name, "total": total})
+    return rules
+
+
 def events_to_csv_bytes(events: list[dict[str, Any]]) -> bytes:
     """CSV the analyzer already understands: Event ID plus channel, one row per pair."""
     buf = io.StringIO()
@@ -411,7 +487,85 @@ def test_connection(db: Session, *, timeout_sec: float = 15.0) -> dict[str, Any]
     return {"ok": True, "version": version, "base_url": cfg["base_url"]}
 
 
+def fetch_windows_event_counts(
+    db: Session,
+    *,
+    host_ip: str,
+    days: int,
+    timeout_sec: float = 60.0,
+) -> dict[str, Any]:
+    """WEBA path: distinct Windows Event IDs for one host."""
+    cfg = get_clickhouse_config(db)
+    if not cfg["configured"]:
+        raise ValueError("ClickHouse не настроен: укажите URL и пользователя в настройках.")
+    ip = validate_host_ip(host_ip)
+    window = validate_days(days)
+    sql = build_windows_events_sql(cfg["database"], cfg["table"])
+    body = _execute(cfg, sql, {"ip": ip, "days": str(window)}, timeout_sec=timeout_sec)
+    events = parse_event_rows(body)
+    return {
+        "host_ip": ip,
+        "days": window,
+        "query": sql,
+        "preamble": tenant_set_sql() if cfg.get("tenant_id") else "",
+        "params": {"ip": ip, "days": window},
+        "events": events,
+        "event_ids": [item["event_id"] for item in events],
+        "rule_names": [],
+        "count": len(events),
+        "debug": {
+            "url": cfg["base_url"],
+            "database": cfg["database"],
+            "table": cfg["table"],
+            "verify_tls": cfg["verify_tls"],
+        },
+    }
+
+
 def fetch_event_counts(
+    db: Session,
+    *,
+    host_ip: str,
+    days: int,
+    timeout_sec: float = 60.0,
+) -> dict[str, Any]:
+    """LEBA path: bound SIEM correlation rules for one host."""
+    cfg = get_clickhouse_config(db)
+    if not cfg["configured"]:
+        raise ValueError("ClickHouse не настроен: укажите URL и пользователя в настройках.")
+    from app.services.oac_compliance import bound_rule_names_from, get_rule_bindings
+
+    ip = validate_host_ip(host_ip)
+    window = validate_days(days)
+    sql = build_events_sql(cfg["database"], cfg["table"], bound_rule_names_from(get_rule_bindings(db)))
+    body = _execute(
+        cfg,
+        sql,
+        {"ip": ip, "days": str(window)},
+        timeout_sec=timeout_sec,
+    )
+    rules = parse_rule_rows(body)
+    return {
+        "host_ip": ip,
+        "days": window,
+        "query": sql,
+        "preamble": tenant_set_sql() if cfg.get("tenant_id") else "",
+        "params": {"ip": ip, "days": window},
+        "rules": rules,
+        "rule_names": [item["rule_name"] for item in rules],
+        "events": rules,
+        "event_ids": [],
+        "count": len(rules),
+        "debug": {
+            "url": cfg["base_url"],
+            "database": cfg["database"],
+            "table": cfg["table"],
+            "verify_tls": cfg["verify_tls"],
+        },
+    }
+
+
+def fetch_rule_catalog(
     db: Session,
     *,
     host_ip: str,
@@ -423,27 +577,7 @@ def fetch_event_counts(
         raise ValueError("ClickHouse не настроен: укажите URL и пользователя в настройках.")
     ip = validate_host_ip(host_ip)
     window = validate_days(days)
-    sql = build_events_sql(cfg["database"], cfg["table"])
-    body = _execute(
-        cfg,
-        sql,
-        {"ip": ip, "days": str(window)},
-        timeout_sec=timeout_sec,
-    )
-    events = parse_event_rows(body)
-    return {
-        "host_ip": ip,
-        "days": window,
-        "query": sql,
-        "preamble": tenant_set_sql() if cfg.get("tenant_id") else "",
-        "params": {"ip": ip, "days": window},
-        "events": events,
-        "event_ids": [item["event_id"] for item in events],
-        "count": len(events),
-        "debug": {
-            "url": cfg["base_url"],
-            "database": cfg["database"],
-            "table": cfg["table"],
-            "verify_tls": cfg["verify_tls"],
-        },
-    }
+    sql = build_rule_catalog_sql(cfg["database"], cfg["table"])
+    body = _execute(cfg, sql, {"ip": ip, "days": str(window)}, timeout_sec=timeout_sec)
+    rules = parse_rule_rows(body)
+    return {"host_ip": ip, "days": window, "rules": rules, "count": len(rules)}

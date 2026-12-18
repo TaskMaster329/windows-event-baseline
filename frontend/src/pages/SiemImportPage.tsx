@@ -126,7 +126,7 @@ export default function SiemImportPage() {
       return;
     }
     if (!selectedProfiles.length) {
-      setError("Выберите хотя бы один Baseline-профиль.");
+      setError("Выберите операционную систему.");
       return;
     }
     setBusy(true);
@@ -150,7 +150,8 @@ export default function SiemImportPage() {
       <div>
         <h1 className="page-title">Загрузка из SIEM</h1>
         <p className="page-subtitle">
-          Подтягивает уникальные Windows Event ID из SIEM и создаёт новую версию анализа (как CSV, но без файла).
+          Устаревший импорт из SIEM: уникальные идентификаторы событий и правил корреляции Linux без CSV. Для новых
+          развёртываний предпочтительнее ClickHouse; правила смотрите в Каталоге событий.
         </p>
       </div>
 
@@ -225,7 +226,7 @@ export default function SiemImportPage() {
               Hostname *
               <input
                 className="input mt-1"
-                placeholder="dc01.example.local"
+                placeholder="srv01.example.local"
                 value={hostname}
                 onChange={(e) => setHostname(e.target.value)}
                 required
@@ -243,7 +244,7 @@ export default function SiemImportPage() {
         )}
 
         <div>
-          <div className="mb-2 text-sm font-medium">Baseline-профили *</div>
+          <div className="mb-2 text-sm font-medium">ОС *</div>
           <div className="flex flex-wrap gap-2">
             {profiles.map((profile) => {
               const active = selectedProfiles.includes(profile.code);
@@ -297,20 +298,20 @@ export default function SiemImportPage() {
 
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" disabled={busy || !siem?.configured} onClick={runPreview}>
-            Предпросмотр Event ID
+            Предпросмотр идентификаторов
           </button>
           <button className="btn-primary" type="submit" disabled={busy || !siem?.configured}>
             {busy ? "Запрос…" : "Загрузить и проанализировать"}
           </button>
-          <Link className="btn-ghost" to="/upload">
-            Обычный CSV
+          <Link className="btn-ghost" to="/clickhouse">
+            ClickHouse
           </Link>
         </div>
 
         {preview && (
           <div className="rounded-md bg-paper-100 p-3 text-sm dark:bg-ink-800">
             <div>
-              Найдено Event ID: <span className="font-mono font-medium">{preview.count}</span> · ago({preview.ago}) ·{" "}
+              Найдено идентификаторов: <span className="font-mono font-medium">{preview.count}</span> · ago({preview.ago}) ·{" "}
               {preview.host_ip}
             </div>
             <div className="mt-2 max-h-40 overflow-auto font-mono text-xs">

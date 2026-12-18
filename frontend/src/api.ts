@@ -1,3 +1,5 @@
+import { getPlatform } from "./platform";
+
 const TOKEN_KEY = "weba-token";
 const ORG_KEY = "weba-org-id";
 
@@ -7,6 +9,7 @@ function authHeaders(init?: RequestInit): Headers {
   const orgId = localStorage.getItem(ORG_KEY);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (orgId) headers.set("X-Org-Id", orgId);
+  headers.set("X-Platform", getPlatform());
   return headers;
 }
 

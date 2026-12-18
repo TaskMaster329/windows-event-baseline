@@ -58,17 +58,17 @@ export default function LoginPage() {
 
       <div className="relative z-10 grid w-full max-w-5xl items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="hidden animate-fade-up lg:block">
-          <img src="/logo-512.png" alt="WEBA" className="mb-8 h-20 w-20 rounded-2xl shadow-lift" />
-          <div className="font-sans text-5xl font-extrabold tracking-tight text-white">WEBA</div>
+          <img src="/logo-512.png" alt="Event Analyzer" className="mb-8 h-20 w-20 rounded-2xl shadow-lift" />
+          <div className="font-sans text-5xl font-extrabold tracking-tight text-white">Event Analyzer</div>
           <p className="mt-3 max-w-md text-lg leading-relaxed text-paper-300">
-            Windows Event Baseline Analyzer — контроль полноты сбора логов и compliance по хостам.
+            Один продукт для Linux (LEBA) и Windows (WEBA): общие вход и база, разные правила и профили.
           </p>
           <div className="mt-8 flex flex-wrap gap-3 text-xs font-semibold uppercase tracking-[0.16em] text-accent-bright/90">
-            <span>SOC Platform</span>
+            <span>LEBA</span>
             <span className="text-ink-600">·</span>
-            <span>Baseline</span>
+            <span>WEBA</span>
             <span className="text-ink-600">·</span>
-            <span>ОАЦ / SIEM</span>
+            <span>ОАЦ</span>
           </div>
         </div>
 
@@ -83,8 +83,8 @@ export default function LoginPage() {
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             <img src="/logo-64.png" alt="" className="h-11 w-11 rounded-xl" />
             <div>
-              <div className="text-lg font-extrabold tracking-tight">WEBA</div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-600">SOC Platform</div>
+              <div className="text-lg font-extrabold tracking-tight">Event Analyzer</div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-600">LEBA · WEBA</div>
             </div>
           </div>
 

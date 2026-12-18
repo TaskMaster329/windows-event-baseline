@@ -41,11 +41,27 @@ def bump_version(db: Session, profile: BaselineProfile, changelog: str) -> Basel
     return version
 
 
-def create_profile(db: Session, code: str, name: str, description: str = "") -> BaselineProfile:
+def create_profile(
+    db: Session,
+    code: str,
+    name: str,
+    description: str = "",
+    platform: str = "linux",
+) -> BaselineProfile:
+    from app.platform import normalize_platform
+
     code = code.strip().lower().replace(" ", "_")
+    platform = normalize_platform(platform)
     if db.scalar(select(BaselineProfile).where(BaselineProfile.code == code)):
         raise ValueError("Профиль с таким кодом уже существует.")
-    profile = BaselineProfile(code=code, name=name.strip(), description=description or "", is_builtin=False, current_version=1)
+    profile = BaselineProfile(
+        code=code,
+        name=name.strip(),
+        description=description or "",
+        platform=platform,
+        is_builtin=False,
+        current_version=1,
+    )
     db.add(profile)
     db.flush()
     db.add(
@@ -251,11 +267,19 @@ def import_profile(db: Session, payload: dict, replace: bool = False) -> Baselin
         select(BaselineProfile).where(BaselineProfile.code == code).options(selectinload(BaselineProfile.requirements))
     )
     if profile is None:
-        profile = create_profile(db, code, payload.get("name") or code, payload.get("description") or "")
+        profile = create_profile(
+            db,
+            code,
+            payload.get("name") or code,
+            payload.get("description") or "",
+            platform=str(payload.get("platform") or "linux"),
+        )
         profile = db.scalar(
             select(BaselineProfile).where(BaselineProfile.id == profile.id).options(selectinload(BaselineProfile.requirements))
         )
     else:
+        if payload.get("platform") and profile.platform != payload.get("platform"):
+            raise ValueError("Нельзя импортировать профиль другой платформы поверх существующего.")
         profile.name = payload.get("name") or profile.name
         profile.description = payload.get("description") or profile.description
     if replace:

@@ -2,8 +2,22 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { getPlatform, platformLabel } from "../platform";
 
 const PARALLEL_HOSTS = 4;
+
+const ROLE_OPTIONS = {
+  linux: [
+    { value: "domain_controller", label: "Центральный сервер" },
+    { value: "domain_member", label: "Узел в инфраструктуре" },
+    { value: "standalone", label: "Автономный хост" },
+  ],
+  windows: [
+    { value: "domain_controller", label: "Контроллер домена" },
+    { value: "domain_member", label: "ПК в домене" },
+    { value: "standalone", label: "ПК не в домене" },
+  ],
+} as const;
 
 type OrgCard = "score" | "hosts" | "gaps" | "analyzed";
 type HostCard = "score" | "present" | "missing" | "host";
@@ -13,8 +27,8 @@ type Category = {
   title: string;
   clause: string;
   status: string;
-  present_event_ids: number[];
-  missing_event_ids: number[];
+  present_event_ids: Array<number | string>;
+  missing_event_ids: Array<number | string>;
   notes?: string;
   orders?: string[];
 };
@@ -30,12 +44,12 @@ function errorText(err: unknown): string {
   return raw;
 }
 
-function missingEventIds(host: { categories?: Category[] }): number[] {
-  const ids = new Set<number>();
+function missingEventIds(host: { categories?: Category[] }): Array<number | string> {
+  const ids = new Set<number | string>();
   for (const category of host.categories || []) {
     for (const eventId of category.missing_event_ids || []) ids.add(eventId);
   }
-  return [...ids].sort((left, right) => left - right);
+  return [...ids].sort((left, right) => String(left).localeCompare(String(right), "ru", { numeric: true }));
 }
 
 function hostHasGaps(host: { score?: number | null; missing_event_count?: number }): boolean {
@@ -44,6 +58,8 @@ function hostHasGaps(host: { score?: number | null; missing_event_count?: number
 
 export default function OacCompliancePage() {
   const { can } = useAuth();
+  const platform = getPlatform();
+  const roleOptions = ROLE_OPTIONS[platform];
   const [params] = useSearchParams();
   const hostId = params.get("host") || "";
   const runId = params.get("run") || "";
@@ -53,7 +69,6 @@ export default function OacCompliancePage() {
   const [elapsed, setElapsed] = useState(0);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [windowDays, setWindowDays] = useState<number | null>(null);
-  const [eventSource, setEventSource] = useState<"clickhouse" | "siem">("clickhouse");
   const [bulkNote, setBulkNote] = useState("");
   const [orgCard, setOrgCard] = useState<OrgCard | null>(null);
   const [hostCard, setHostCard] = useState<HostCard | null>(null);
@@ -91,11 +106,9 @@ export default function OacCompliancePage() {
     setBulkNote("");
     setProgress({ done: 0, total: 0 });
     try {
-      const clickhouse = await api<{ default_days?: number; bulk_source?: string }>("/settings/clickhouse");
+      const clickhouse = await api<{ default_days?: number }>("/settings/clickhouse");
       const days = Math.min(3650, Math.max(1, Math.trunc(Number(clickhouse.default_days) || 7)));
-      const source = clickhouse.bulk_source === "siem" ? "siem" : "clickhouse";
       setWindowDays(days);
-      setEventSource(source);
       const hosts = await api<any[]>("/hosts");
       const ready = hosts.filter((host) => host.siem_host_ip && host.profiles?.length);
       const skipped = hosts.filter((host) => !host.siem_host_ip || !host.profiles?.length);
@@ -110,7 +123,7 @@ export default function OacCompliancePage() {
           cursor += 1;
           const host = ready[index];
           try {
-            await api(source === "siem" ? "/siem/analyze" : "/clickhouse/analyze", {
+            await api("/clickhouse/analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -138,8 +151,7 @@ export default function OacCompliancePage() {
         ? ` Пропущены без IP или профиля: ${skipped.map((host: { hostname: string }) => host.hostname).join(", ")}.`
         : "";
       const failedText = failures.length ? ` Ошибки: ${failures.join("; ")}.` : "";
-      const sourceName = source === "siem" ? "SIEM" : "ClickHouse";
-      setBulkNote(`Проверено ${ok} из ${ready.length} за ${days} дн. из ${sourceName}.${skippedText}${failedText}`);
+      setBulkNote(`Проверено ${ok} из ${ready.length} за ${days} дн. из ClickHouse.${skippedText}${failedText}`);
     } catch (err) {
       setBulkNote(errorText(err));
     } finally {
@@ -214,8 +226,9 @@ export default function OacCompliancePage() {
         <div>
           <h1 className="page-title">Соответствие Приказам ОАЦ</h1>
           <p className="page-subtitle">
-            Приказы №130 (2023) и №98 (2026), §3.1 для ОС. Оценка — доля Event ID из перечня, которые эта роль может
-            выдать. 4608 обязателен для сбора. 4609 в перечень не входит. Доменные Event ID требуются контроллеру и, отдельно, ПК в домене.
+            {platform === "windows"
+              ? `Приказы №130 (2023) и №98 (2026), §3.1 для Windows (${platformLabel()}). Оценка по Windows Event ID из уже загруженных анализов.`
+              : `Приказы №130 (2023) и №98 (2026), §3.1 для Linux (${platformLabel()}). Оценка по привязанным правилам SIEM из ClickHouse.`}
           </p>
           {!isOrg && (
             <label className="mt-2 block text-sm">
@@ -226,9 +239,11 @@ export default function OacCompliancePage() {
                 disabled={!can("hosts.write")}
                 onChange={(e) => data.host_id && saveHostRole(data.host_id, e.target.value)}
               >
-                <option value="domain_controller">Контроллер домена</option>
-                <option value="domain_member">ПК в домене</option>
-                <option value="standalone">ПК не в домене</option>
+                {roleOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
           )}
@@ -315,7 +330,7 @@ export default function OacCompliancePage() {
               aria-pressed={hostCard === "present"}
               onClick={() => showHostResult("present")}
             >
-              <div className="stat-card-label">Попало Event ID</div>
+              <div className="stat-card-label">Покрыто правил</div>
               <div className="stat-card-value">
                 {data.present_event_count ?? 0}
                 <span className="text-base font-medium text-ink-600 dark:text-paper-300">
@@ -330,7 +345,7 @@ export default function OacCompliancePage() {
               aria-pressed={hostCard === "missing"}
               onClick={() => showHostResult("missing")}
             >
-              <div className="stat-card-label">Нет Event ID</div>
+              <div className="stat-card-label">Нет правил</div>
               <div className="stat-card-value text-red-700">{data.missing_event_count ?? 0}</div>
             </button>
             <button
@@ -355,12 +370,12 @@ export default function OacCompliancePage() {
               {orgCard === "score" && (
                 <span>
                   Средняя оценка {score == null ? "—" : `${score}%`} по {data.analyzed_host_count} хостам с анализом.
-                  Ниже оценка каждого хоста и Event ID, которых нет.
+                  Ниже оценка каждого хоста и правила корреляции, которых не хватает.
                 </span>
               )}
               {orgCard === "hosts" && <span>Все хосты организации: {visibleHosts.length}.</span>}
               {orgCard === "gaps" && (
-                <span>Хосты с пробелами: {visibleHosts.length}. Для каждого перечислены недостающие Event ID.</span>
+                <span>Хосты с пробелами: {visibleHosts.length}. Для каждого перечислены недостающие правила.</span>
               )}
               {orgCard === "analyzed" && <span>Хосты с загруженным анализом: {visibleHosts.length}.</span>}
             </div>
@@ -372,7 +387,7 @@ export default function OacCompliancePage() {
                 <th>Роль</th>
                 <th>Версия</th>
                 <th>Оценка</th>
-                <th>Event ID</th>
+                <th>Правила</th>
                 <th />
               </tr>
             </thead>
@@ -394,9 +409,11 @@ export default function OacCompliancePage() {
                           disabled={busy || !can("hosts.write")}
                           onChange={(e) => saveHostRole(host.host_id, e.target.value)}
                         >
-                          <option value="domain_controller">Контроллер домена</option>
-                          <option value="domain_member">ПК в домене</option>
-                          <option value="standalone">ПК не в домене</option>
+                          {roleOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
                         </select>
                       </td>
                       <td className="font-mono text-sm">{host.version_number != null ? `v${host.version_number}` : "—"}</td>
@@ -423,7 +440,7 @@ export default function OacCompliancePage() {
                     {showHostEvents && (
                       <tr>
                         <td colSpan={6} className="bg-paper-50 font-mono text-xs text-ink-600 dark:bg-ink-900 dark:text-paper-300">
-                          {missing.length ? `Нет Event ID: ${missing.join(", ")}` : "Недостающих Event ID нет."}
+                          {missing.length ? `Нет правил: ${missing.join(", ")}` : "Недостающих правил нет."}
                         </td>
                       </tr>
                     )}
@@ -449,19 +466,19 @@ export default function OacCompliancePage() {
               {hostCard === "score" && (
                 <span>
                   Оценка {score == null ? "—" : `${score}%`}: {data.present_event_count ?? 0} из{" "}
-                  {data.required_event_count ?? 0} Event ID.
+                  {data.required_event_count ?? 0} правил.
                 </span>
               )}
               {hostCard === "present" && (
                 <span>
-                  Найденные Event ID:{" "}
-                  {[...new Set(categories.flatMap((category) => category.present_event_ids || []))].sort((a, b) => a - b).join(", ") || "нет"}
+                  Найденные правила:{" "}
+                  {[...new Set(categories.flatMap((category) => category.present_event_ids || []))].sort((a, b) => String(a).localeCompare(String(b), "ru", { numeric: true })).join(", ") || "нет"}
                 </span>
               )}
               {hostCard === "missing" && (
                 <span>
-                  Недостающие Event ID:{" "}
-                  {[...new Set(categories.flatMap((category) => category.missing_event_ids || []))].sort((a, b) => a - b).join(", ") || "нет"}
+                  Недостающие правила:{" "}
+                  {[...new Set(categories.flatMap((category) => category.missing_event_ids || []))].sort((a, b) => String(a).localeCompare(String(b), "ru", { numeric: true })).join(", ") || "нет"}
                 </span>
               )}
             </div>
@@ -471,8 +488,8 @@ export default function OacCompliancePage() {
               <tr>
                 <th>Категория §3.1</th>
                 <th>Статус</th>
-                <th>Есть Event ID</th>
-                <th>Нет Event ID</th>
+                <th>Найдено</th>
+                <th>Нет</th>
               </tr>
             </thead>
             <tbody>
@@ -487,12 +504,18 @@ export default function OacCompliancePage() {
                       className={`rounded px-2 py-0.5 text-xs font-medium ${
                         cat.status === "covered"
                           ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-100"
-                          : cat.status === "not_applicable"
+                          : cat.status === "not_applicable" || cat.status === "not_bound"
                             ? "bg-paper-100 text-ink-600 dark:bg-ink-800 dark:text-paper-300"
                             : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-100"
                       }`}
                     >
-                      {cat.status === "covered" ? "покрыто" : cat.status === "not_applicable" ? "не применяется" : "пробел"}
+                      {cat.status === "covered"
+                        ? "покрыто"
+                        : cat.status === "not_applicable"
+                          ? "не применяется"
+                          : cat.status === "not_bound"
+                            ? "привязка не задана"
+                            : "пробел"}
                     </span>
                   </td>
                   <td className="font-mono text-xs">{cat.present_event_ids?.join(", ") || "—"}</td>
@@ -528,7 +551,7 @@ export default function OacCompliancePage() {
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-2.5">
             <div>
               <div className="text-sm font-medium">
-                Запросы выполняются в {eventSource === "siem" ? "SIEM" : "ClickHouse"}
+                Запросы выполняются в ClickHouse
               </div>
               <div className="text-xs text-ink-600 dark:text-paper-300">
                 Каждый хост — отдельный запрос, параллельно. Окно {windowDays ?? "…"} дн. из настроек ClickHouse.

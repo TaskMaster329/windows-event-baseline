@@ -1,0 +1,105 @@
+# ignore errors
+-i
+# delete all rules
+-D
+# for busy systems
+-b 8192
+
+# disable kprint
+-f 0
+
+--backlog_wait_time 1
+
+
+##############################
+#          Excludes          #
+##############################
+
+# exclude paths
+-a never,exit -F arch=b64 -S open,openat -F path=/proc/filesystems
+
+# These executable files may produce a large amount of events.
+# exclude bins (x64)
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/usr/bin/vmtoolsd
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/usr/sbin/haproxy
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/usr/sbin/cron
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/lib/systemd/systemd-timesyncd
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/usr/lib/systemd/systemd-timesyncd
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/lib/systemd/systemd-logind
+-a never,exit -F arch=b64 -S capset,setxattr,lsetxattr,fsetxattr,settimeofday,adjtimex,clock_settime,socket,connect,accept4,accept,listen,execve,execveat,ptrace,setuid,setgid,setreuid,setregid -F exe=/usr/lib/systemd/systemd-logind
+-a never,exit -F arch=b64 -S socket,connect,accept,open,openat -F exe=/usr/bin/zabbix_agentd
+-a never,exit -F arch=b64 -S open,openat -F exe=/usr/bin/ps
+-a never,exit -F arch=b64 -S open,openat -F exe=/usr/bin/top
+-a never,exit -F arch=b64 -S open,openat -F exe=/usr/bin/htop
+-a never,exit -F arch=b64 -S open,openat -F exe=/usr/bin/find
+-a never,exit -F arch=b64 -S open,openat -F exe=/usr/lib/systemd/systemd
+
+##############################
+#        x64 syscalls        #
+##############################
+
+# execute — запуск процессов
+-a always,exit -F arch=b64 -S execve,execveat -k oac_process_start
+
+# file monitoring
+-a always,exit -F arch=b64 -S all -F path=/etc/shadow -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/gshadow -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/passwd -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/group -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/security/opasswd -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/master.passwd -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/spwd.db -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F path=/etc/sudoers -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F dir=/etc/sudoers.d -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F dir=/etc/pam.d -F perm=r -F auid!=-1 -k sl_siem_etc_read
+-a always,exit -F arch=b64 -S all -F dir=/home -F perm=rwa -F auid!=-1 -F auid>=1000 -C auid!=obj_uid -k sl_siem_home_access
+-a always,exit -F arch=b64 -S open,openat -F dir=/proc -F filetype=file -F perm=r -F auid!=-1 -F key=sl_siem_proc
+-w /etc -p wa -k oac_config
+-w /root -p rwa -k sl_siem_root_home_access
+-w /var/www -p wa -k sl_siem_www_home_access
+-w /var/spool/cron -p wa -k oac_scheduler
+-w /var/spool/at -p wa -k oac_scheduler
+-w /bin -p wa -k oac_component_change
+-w /usr/bin -p wa -k oac_component_change
+-w /sbin -p wa -k oac_component_change
+-w /usr/sbin -p wa -k oac_component_change
+-w /usr/local/bin -p wa -k oac_component_change
+-w /usr/local/sbin -p wa -k oac_component_change
+-w /usr/libexec -p wa -k oac_component_change
+-w /lib -p wa -k oac_component_change
+-w /lib64 -p wa -k oac_component_change
+-w /usr/lib -p wa -k oac_component_change
+-w /usr/lib64 -p wa -k oac_component_change
+-w /boot -p wa -k oac_config
+
+# capabilities, xattr, time change
+-a always,exit -F arch=b64 -S capset -k oac_privileged
+-a always,exit -F arch=b64 -S setxattr,lsetxattr,fsetxattr -k sl_siem_api_xattr
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k sl_siem_api_time
+
+# kernel modules, process trace, special permissions
+-a always,exit -F arch=b64 -S init_module,delete_module -F auid!=-1 -k oac_component_change
+-a always,exit -F arch=b64 -S finit_module -F auid!=-1 -k oac_component_change
+-a always,exit -F arch=b64 -S ptrace -F a0=0x0 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x5 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x6 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0xd -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0xf -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x10 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x11 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x13 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4203 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4205 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4206 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S ptrace -F a0=0x4207 -k sl_siem_api_ptrace
+-a always,exit -F arch=b64 -S setuid,setgid,setreuid,setregid -k oac_privileged
+
+# service modify — установка и удаление служб
+
+-w /run/systemd/system/ -p wa -k oac_service_change
+-w /run/systemd/transient/ -p wa -k oac_service_change
+
+# process stop — остановка процессов
+
+-a always,exit -F arch=b64 -S kill,tkill,tgkill,pidfd_send_signal -k oac_process_stop

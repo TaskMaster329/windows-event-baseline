@@ -142,7 +142,7 @@ export default function ClickHouseImportPage() {
       return;
     }
     if (!selectedProfiles.length) {
-      setError("Выберите хотя бы один Baseline-профиль.");
+      setError("Выберите операционную систему.");
       return;
     }
     setBusy(true);
@@ -178,8 +178,13 @@ export default function ClickHouseImportPage() {
       <div>
         <h1 className="page-title">Загрузка из ClickHouse</h1>
         <p className="page-subtitle">
-          Считает Windows Event ID в <span className="font-mono">siem.events</span> за окно в днях и создаёт новую версию
-          анализа. Текст запроса фиксированный, подставляются только IP и число дней.
+          Запрос считает зафиксированные правила SIEM из{" "}
+          <Link className="text-accent underline" to="/events">
+            Каталога событий
+          </Link>{" "}
+          в поле{" "}
+          <span className="font-mono">log_source_siem_fields_siem_correlation_info_rule_name</span>. Оно закрывает пункт
+          «Использование привилегированных учётных записей». Подставляются только IP и число дней.
         </p>
       </div>
 
@@ -252,7 +257,7 @@ export default function ClickHouseImportPage() {
               Hostname *
               <input
                 className="input mt-1"
-                placeholder="dc01.example.local"
+                placeholder="srv01.example.local"
                 value={hostname}
                 onChange={(e) => setHostname(e.target.value)}
                 required
@@ -270,7 +275,7 @@ export default function ClickHouseImportPage() {
         )}
 
         <div>
-          <div className="mb-2 text-sm font-medium">Baseline-профили *</div>
+          <div className="mb-2 text-sm font-medium">ОС *</div>
           <div className="flex flex-wrap gap-2">
             {profiles.map((profile) => {
               const active = selectedProfiles.includes(profile.code);
@@ -329,50 +334,37 @@ export default function ClickHouseImportPage() {
           <button className="btn-primary" type="submit" disabled={busy || !source?.configured}>
             {job === "analyze" ? "Запрос…" : "Загрузить и проанализировать"}
           </button>
-          <Link className="btn-ghost" to="/siem">
-            Из SIEM
-          </Link>
         </div>
 
         {preview && (
           <div className="rounded-md bg-paper-100 p-3 text-sm dark:bg-ink-800">
             <div>
-              Event ID: <span className="font-mono font-medium">{preview.count}</span> · {preview.days} дн. ·{" "}
+              Правил: <span className="font-mono font-medium">{preview.count}</span> · {preview.days} дн. ·{" "}
               {preview.host_ip}
-              {events.some((row: { normalized?: boolean }) => row.normalized === false)
-                ? " · есть ненормализованные"
-                : ""}
             </div>
             {events.length ? (
               <div className="mt-2 max-h-64 overflow-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="text-ink-600 dark:text-paper-300">
-                      <th className="py-1 pr-3 font-medium">Event ID</th>
-                      <th className="py-1 pr-3 font-medium">Канал</th>
-                      <th className="py-1 pr-3 font-medium">Всего</th>
-                      <th className="py-1 pr-3 font-medium">Нормализовано</th>
-                      <th className="py-1 font-medium">Ненормализовано</th>
+                      <th className="py-1 pr-3 font-medium">Правило</th>
+                      <th className="py-1 font-medium">Всего</th>
                     </tr>
                   </thead>
                   <tbody className="font-mono">
-                    {events.map((row: { event_id: number; channel?: string; total: number; parsed?: number; not_parsed?: number; normalized?: boolean }) => (
-                      <tr key={`${row.event_id}-${row.channel || ""}`} className={row.normalized === false ? "text-amber-800 dark:text-amber-200" : ""}>
-                        <td className="py-0.5 pr-3">{row.event_id}</td>
-                        <td className="py-0.5 pr-3">{row.channel || "—"}</td>
-                        <td className="py-0.5 pr-3">{Number(row.total).toLocaleString("ru-RU")}</td>
-                        <td className="py-0.5 pr-3">{Number(row.parsed || 0).toLocaleString("ru-RU")}</td>
-                        <td className="py-0.5">{Number(row.not_parsed || 0).toLocaleString("ru-RU")}</td>
+                    {events.map((row: { rule_name: string; total: number }) => (
+                      <tr key={row.rule_name}>
+                        <td className="py-0.5 pr-3">{row.rule_name}</td>
+                        <td className="py-0.5">{Number(row.total).toLocaleString("ru-RU")}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                <div className="mt-2 text-ink-600 dark:text-paper-300">
-                  <span className="font-mono">parsinginfo_isparsed = false</span> — событие ненормализовано.
-                </div>
               </div>
             ) : (
-              <div className="mt-2 text-ink-600 dark:text-paper-300">За это окно событий нет.</div>
+              <div className="mt-2 text-ink-600 dark:text-paper-300">
+                За это окно привязанных правил SIEM нет.
+              </div>
             )}
             {preview.preamble ? (
               <pre className="mt-2 overflow-auto text-xs text-ink-600 dark:text-paper-300">{preview.preamble}</pre>

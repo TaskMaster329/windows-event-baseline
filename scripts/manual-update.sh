@@ -2,14 +2,24 @@
 # Manual update to a GitHub Release tag (default: latest stable).
 #
 # Usage:
-#   sudo /opt/weba/scripts/manual-update.sh
-#   sudo /opt/weba/scripts/manual-update.sh v1.1.1
-#   sudo /opt/weba/scripts/manual-update.sh --hard
-#   sudo /opt/weba/scripts/manual-update.sh --hard v1.1.6
-#   sudo WEBA_INSTALL_DIR=/opt/weba /opt/weba/scripts/manual-update.sh 1.1.1
+#   sudo /opt/ea/scripts/manual-update.sh
+#   sudo /opt/ea/scripts/manual-update.sh v1.1.1
+#   sudo /opt/ea/scripts/manual-update.sh --hard
+#   sudo /opt/ea/scripts/manual-update.sh --hard v1.1.6
+#   sudo EA_INSTALL_DIR=/opt/ea /opt/ea/scripts/manual-update.sh 1.1.1
 set -euo pipefail
 
-ROOT="${WEBA_INSTALL_DIR:-/opt/weba}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/install-root.sh"
+
+if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
+  ea_stop_services
+  ROOT="$(ea_migrate_legacy_root "$EA_DEFAULT_ROOT")"
+else
+  ROOT="$(ea_resolve_root)"
+fi
+export EA_INSTALL_DIR="$ROOT" WEBA_INSTALL_DIR="$ROOT"
 DEPLOY="${ROOT}/deploy"
 BACKUP_DIR="${ROOT}/backups"
 REPO="${WEBA_REPO:-TaskMaster329/windows-event-baseline}"
@@ -44,19 +54,8 @@ fix_script_perms() {
 }
 
 refresh_systemd_units() {
-  local unit_src="${ROOT}/packaging/systemd"
-  [[ -d "$unit_src" ]] || return 0
-  install -m 0644 "${unit_src}/weba.service" /etc/systemd/system/weba.service
-  install -m 0644 "${unit_src}/weba-update.service" /etc/systemd/system/weba-update.service
-  install -m 0644 "${unit_src}/weba-update.path" /etc/systemd/system/weba-update.path
-  if [[ "$ROOT" != "/opt/weba" ]]; then
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba.service
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.service
-    sed -i "s|/opt/weba|${ROOT}|g" /etc/systemd/system/weba-update.path
-  fi
-  systemctl daemon-reload || true
-  systemctl enable --now weba-update.path >/dev/null 2>&1 || true
-  echo "systemd_units=refreshed"
+  ea_install_systemd_units "$ROOT"
+  systemctl enable --now ea-update.path >/dev/null 2>&1 || true
 }
 
 latest_tag() {
@@ -175,7 +174,9 @@ else
 fi
 
 echo "[5/5] Restart service"
-if systemctl is-active --quiet weba.service 2>/dev/null || systemctl list-unit-files weba.service 2>/dev/null | grep -q weba.service; then
+if systemctl list-unit-files ea.service 2>/dev/null | grep -q ea.service; then
+  systemctl restart ea.service
+elif systemctl list-unit-files weba.service 2>/dev/null | grep -q weba.service; then
   systemctl restart weba.service
 else
   bash "$ROOT/scripts/systemd-exec.sh" reload
@@ -198,8 +199,8 @@ for _ in $(seq 1 40); do
 done
 
 if [[ "$ok" != "1" ]]; then
-  write_progress 0 failed "Health check timed out — see update.log / systemctl status weba" true
-  echo "Update finished, but health check timed out. Check: systemctl status weba"
+  write_progress 0 failed "Health check timed out — see update.log / systemctl status ea" true
+  echo "Update finished, but health check timed out. Check: systemctl status ea"
   echo "Backup kept at: ${dump}"
   exit 1
 fi

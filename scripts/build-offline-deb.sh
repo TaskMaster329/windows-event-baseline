@@ -10,8 +10,8 @@
 #   WEBA_DOCKER_CODENAME=jammy    # jammy|noble|bookworm|…
 #   WEBA_OUT_DIR=dist             # output directory
 #
-# Result: dist/weba_<version>_amd64.deb
-# Install on air-gap host:  sudo dpkg -i weba_*.deb
+# Result: dist/weba_<version>_amd64.deb  (package name kept for upgrade continuity)
+# Install on air-gap host:  sudo dpkg -i weba_*.deb  → lands in /opt/ea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +26,7 @@ PKG_NAME="weba_${VERSION}_${ARCH}.deb"
 BUNDLE_DOCKER="${WEBA_BUNDLE_DOCKER:-0}"
 DOCKER_DISTRO="${WEBA_DOCKER_DISTRO:-ubuntu}"
 DOCKER_CODENAME="${WEBA_DOCKER_CODENAME:-jammy}"
+APP_ROOT="opt/ea"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1" >&2; exit 1; }; }
 need docker
@@ -38,8 +39,8 @@ STAGE="$(mktemp -d /tmp/weba-deb.XXXXXX)"
 cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT
 
-echo "==> Staging tree in ${STAGE}"
-mkdir -p "$STAGE/DEBIAN" "$STAGE/opt/weba" "$STAGE/opt/weba/offline/images"
+echo "==> Staging tree in ${STAGE} (/${APP_ROOT})"
+mkdir -p "$STAGE/DEBIAN" "$STAGE/${APP_ROOT}" "$STAGE/${APP_ROOT}/offline/images"
 
 # Copy application (no secrets, no runtime data, no git history).
 tar -C "$ROOT" \
@@ -63,15 +64,14 @@ tar -C "$ROOT" \
   --exclude='*.deb' \
   --exclude='_releases_backup.json' \
   --exclude='_rel_body.md' \
-  -cf - . | tar -C "$STAGE/opt/weba" -xf -
+  -cf - . | tar -C "$STAGE/${APP_ROOT}" -xf -
 
-mkdir -p "$STAGE/opt/weba/data" "$STAGE/opt/weba/backups" "$STAGE/opt/weba/deploy/certs"
+mkdir -p "$STAGE/${APP_ROOT}/data" "$STAGE/${APP_ROOT}/backups" "$STAGE/${APP_ROOT}/deploy/certs"
 # Keep .gitkeep markers
-touch "$STAGE/opt/weba/data/.gitkeep" "$STAGE/opt/weba/backups/.gitkeep"
-echo "$VERSION" > "$STAGE/opt/weba/VERSION"
-touch "$STAGE/opt/weba/offline/.airgap"
-chmod 0755 "$STAGE/opt/weba/scripts/"*.sh 2>/dev/null || true
-
+touch "$STAGE/${APP_ROOT}/data/.gitkeep" "$STAGE/${APP_ROOT}/backups/.gitkeep"
+echo "$VERSION" > "$STAGE/${APP_ROOT}/VERSION"
+touch "$STAGE/${APP_ROOT}/offline/.airgap"
+chmod 0755 "$STAGE/${APP_ROOT}/scripts/"*.sh 2>/dev/null || true
 echo "==> Preparing deploy/.env for image build (temp)"
 TMP_ENV="$(mktemp)"
 cp "$ROOT/deploy/.env.example" "$TMP_ENV"
@@ -112,7 +112,7 @@ fi
 
 echo "==> Saving images → offline/images/weba-stack-${VERSION}.tar.gz"
 docker save "$API_IMAGE" "$FE_IMAGE" "$PG_IMAGE" "$NGX_IMAGE" \
-  | gzip -1 > "$STAGE/opt/weba/offline/images/weba-stack-${VERSION}.tar.gz"
+  | gzip -1 > "$STAGE/${APP_ROOT}/offline/images/weba-stack-${VERSION}.tar.gz"
 
 # Manifest for operators
 {
@@ -121,12 +121,13 @@ docker save "$API_IMAGE" "$FE_IMAGE" "$PG_IMAGE" "$NGX_IMAGE" \
   echo "images=${API_IMAGE} ${FE_IMAGE} ${PG_IMAGE} ${NGX_IMAGE}"
   echo "airgap=1"
   echo "bundle_docker=${BUNDLE_DOCKER}"
-} > "$STAGE/opt/weba/offline/MANIFEST.txt"
+  echo "install_dir=/${APP_ROOT}"
+} > "$STAGE/${APP_ROOT}/offline/MANIFEST.txt"
 
 if [[ "$BUNDLE_DOCKER" == "1" ]]; then
   echo "==> Downloading Docker Engine .debs (${DOCKER_DISTRO}/${DOCKER_CODENAME})"
   need curl
-  debdir="$STAGE/opt/weba/offline/docker-debs"
+  debdir="$STAGE/${APP_ROOT}/offline/docker-debs"
   mkdir -p "$debdir"
   # Resolve package pool via Docker apt repo (download.docker.com)
   # We fetch a fixed set of package names; versions resolve via Packages index.

@@ -15,6 +15,7 @@ from app.api.deps import AuthContext, get_auth_context, require_permission
 from app.config import get_settings
 from app.database import get_db
 from app.domain import CATALOG_NOTICE, SEVERITIES
+from app.platform import get_platform
 from app.models import (
     AnalysisDiff,
     AnalysisRun,
@@ -79,10 +80,20 @@ from app.services.diffing import compare_snapshots
 from app.services.exporting import EXPORTERS, build_report_payload
 from app.services.github_updates import GitHubError, check_update
 from app.services.matrix import build_org_matrix
-from app.services.oac_compliance import evaluate_org, evaluate_run, oac_catalog, resolve_oac_role, validate_oac_role
+from app.services.oac_compliance import (
+    evaluate_org,
+    evaluate_run,
+    get_rule_bindings,
+    get_rule_map,
+    oac_catalog,
+    resolve_oac_role,
+    validate_oac_role,
+)
 from app.services.clickhouse import (
     events_to_csv_bytes,
     fetch_event_counts,
+    fetch_rule_catalog,
+    fetch_windows_event_counts,
     last_clickhouse_debug,
     public_clickhouse_config,
     save_clickhouse_config,
@@ -160,7 +171,7 @@ class SiemSettingsBody(BaseModel):
 
 
 class SiemQueryBody(BaseModel):
-    """Pull Event IDs from SIEM. User fields: host_ip (HOST_IP), days (ago Nd)."""
+    """Pull SIEM identifiers (legacy). User fields: host_ip (HOST_IP), days (ago Nd)."""
 
     host_id: str | None = None
     hostname: str | None = None
@@ -185,7 +196,7 @@ class ClickHouseSettingsBody(BaseModel):
 
 
 class ClickHouseQueryBody(BaseModel):
-    """Pull Event IDs from ClickHouse. User fields: host_ip, days."""
+    """Pull SIEM correlation rules from ClickHouse. User fields: host_ip, days."""
 
     host_id: str | None = None
     hostname: str | None = None
@@ -197,16 +208,33 @@ class ClickHouseQueryBody(BaseModel):
     save_host_ip: bool = True
 
 
+class OacRuleGroupBody(BaseModel):
+    id: str
+    name: str
+    rules: list[str] = []
+
+
+class OacRuleMapBody(BaseModel):
+    groups: list[OacRuleGroupBody] = []
+    bindings: dict[str, list[str]] = {}
+
+
+class OacRuleDiscoverBody(BaseModel):
+    host_ip: str
+    days: int = Field(default=7, ge=1, le=3650)
+
+
 def _err(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
-def _host_query(organization_id: str):
-    return select(Host).where(Host.organization_id == organization_id)
+def _host_query(organization_id: str, platform: str):
+    """Hosts for one Event Analyzer mode only — LEBA and WEBA assets never mix."""
+    return select(Host).where(Host.organization_id == organization_id, Host.platform == platform)
 
 
-def _get_org_host(db: Session, organization_id: str, host_id: str, *options) -> Host:
-    stmt = _host_query(organization_id).where(Host.id == host_id)
+def _get_org_host(db: Session, organization_id: str, host_id: str, platform: str, *options) -> Host:
+    stmt = _host_query(organization_id, platform).where(Host.id == host_id)
     if options:
         stmt = stmt.options(*options)
     host = db.scalar(stmt)
@@ -608,9 +636,13 @@ def admin_create_user(
 
 
 @router.get("/dashboard")
-def dashboard(ctx: AuthContext = Depends(require_permission("hosts.read")), db: Session = Depends(get_db)) -> dict:
+def dashboard(
+    ctx: AuthContext = Depends(require_permission("hosts.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
     hosts = db.scalars(
-        _host_query(ctx.organization_id).options(
+        _host_query(ctx.organization_id, platform).options(
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
             selectinload(Host.runs),
         )
@@ -654,8 +686,13 @@ def dashboard(ctx: AuthContext = Depends(require_permission("hosts.read")), db: 
 
 
 @router.get("/matrix")
-def org_matrix(ctx: AuthContext = Depends(require_permission("matrix.read")), db: Session = Depends(get_db)) -> dict:
-    payload = build_org_matrix(db, ctx.organization_id)
+def org_matrix(
+    ctx: AuthContext = Depends(require_permission("matrix.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    payload = build_org_matrix(db, ctx.organization_id, platform=platform)
+    payload["platform"] = platform
     payload["organization"] = {
         "id": ctx.organization.id,
         "name": ctx.organization.name,
@@ -665,18 +702,23 @@ def org_matrix(ctx: AuthContext = Depends(require_permission("matrix.read")), db
 
 
 @router.get("/oac/catalog")
-def oac_requirements_catalog(ctx: AuthContext = Depends(require_permission("analyses.read"))) -> dict:
-    """Static OAC №130/№98 OS event categories — no DB writes."""
-    return oac_catalog()
+def oac_requirements_catalog(
+    ctx: AuthContext = Depends(require_permission("analyses.read")),
+    platform: str = Depends(get_platform),
+) -> dict:
+    """Static OAC №130/№98 OS categories — Linux rules or Windows Event IDs by platform."""
+    return oac_catalog(platform)
 
 
 @router.get("/oac/compliance")
 def oac_org_compliance(
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     """Org-wide OAC coverage from latest analyses. Read-only overlay — does not touch schemas."""
-    payload = evaluate_org(db, ctx.organization_id)
+    payload = evaluate_org(db, ctx.organization_id, platform=platform)
+    payload["platform"] = platform
     payload["organization"] = {
         "id": ctx.organization.id,
         "name": ctx.organization.name,
@@ -690,11 +732,13 @@ def oac_host_compliance(
     host_id: str,
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     host = _get_org_host(
         db,
         ctx.organization_id,
         host_id,
+        platform,
         selectinload(Host.runs).selectinload(AnalysisRun.snapshot),
         selectinload(Host.runs).selectinload(AnalysisRun.host).selectinload(Host.assignments).selectinload(
             HostProfileAssignment.profile
@@ -711,12 +755,13 @@ def oac_host_compliance(
             "score": None,
             "status": "no_data",
             "categories": [],
-            "sources": oac_catalog()["sources"],
+            "sources": oac_catalog(platform)["sources"],
+            "platform": platform,
             "message": "Нет загруженных анализов для оценки ОАЦ.",
             "read_only": True,
             "db_safe": True,
         }
-    return evaluate_run(latest[0])
+    return evaluate_run(latest[0], get_rule_bindings(db) if platform == "linux" else None, platform=platform)
 
 
 @router.get("/oac/compliance/analyses/{run_id}")
@@ -724,15 +769,17 @@ def oac_analysis_compliance(
     run_id: str,
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     run = _get_org_run(
         db,
         ctx.organization_id,
         run_id,
+        platform,
         selectinload(AnalysisRun.snapshot),
         selectinload(AnalysisRun.host).selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
     )
-    return evaluate_run(run)
+    return evaluate_run(run, get_rule_bindings(db) if platform == "linux" else None, platform=platform)
 
 
 @router.get("/hosts")
@@ -740,9 +787,10 @@ def list_hosts(
     q: str | None = None,
     ctx: AuthContext = Depends(require_permission("hosts.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> list[dict]:
     hosts = db.scalars(
-        _host_query(ctx.organization_id).options(
+        _host_query(ctx.organization_id, platform).options(
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
             selectinload(Host.runs),
         )
@@ -764,11 +812,13 @@ def get_host(
     host_id: str,
     ctx: AuthContext = Depends(require_permission("hosts.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     host = _get_org_host(
         db,
         ctx.organization_id,
         host_id,
+        platform,
         selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
         selectinload(Host.runs).selectinload(AnalysisRun.events),
     )
@@ -798,11 +848,13 @@ def patch_host(
     body: HostUpdate,
     ctx: AuthContext = Depends(require_permission("hosts.write")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     host = _get_org_host(
         db,
         ctx.organization_id,
         host_id,
+        platform,
         selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
         selectinload(Host.runs),
     )
@@ -828,16 +880,23 @@ def patch_host(
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
     if body.profile_codes is not None:
-        profiles = list(db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(body.profile_codes))).all())
+        profiles = list(
+            db.scalars(
+                select(BaselineProfile).where(
+                    BaselineProfile.code.in_(body.profile_codes),
+                    BaselineProfile.platform == platform,
+                )
+            ).all()
+        )
         if len(profiles) != len(set(body.profile_codes)):
-            raise HTTPException(400, "Один или несколько профилей не найдены")
+            raise HTTPException(400, "Один или несколько профилей не найдены для текущей платформы")
         host.assignments.clear()
         db.flush()
         for index, profile in enumerate(profiles):
             db.add(HostProfileAssignment(host_id=host.id, profile_id=profile.id, is_primary=index == 0))
     write_audit(db, "host.updated", entity_type="host", entity_id=host.id)
     db.commit()
-    return get_host(host_id, ctx, db)
+    return get_host(host_id, ctx, db, platform)
 
 
 @router.delete("/hosts/{host_id}")
@@ -845,8 +904,9 @@ def delete_host(
     host_id: str,
     ctx: AuthContext = Depends(require_permission("hosts.delete")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
-    host = _get_org_host(db, ctx.organization_id, host_id)
+    host = _get_org_host(db, ctx.organization_id, host_id, platform)
     hostname = host.hostname
     db.delete(host)
     write_audit(db, "host.deleted", entity_type="host", entity_id=host_id, details={"hostname": hostname})
@@ -864,10 +924,11 @@ async def upload_csv(
     description: str | None = Form(None),
     ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     """Upload one or more CSV period exports for a single host.
 
-    Multiple files are merged (union of Event ID) into one analysis version.
+    Multiple files are merged (union of identifiers) into one analysis version.
     Accepts ``files`` (multi) and legacy single ``file`` for compatibility.
     """
     settings = get_settings()
@@ -913,6 +974,7 @@ async def upload_csv(
             os_version=os_version,
             description=description,
             organization_id=ctx.organization_id,
+            platform=platform,
         )
     except ValueError as exc:
         raise _err(exc) from exc
@@ -954,11 +1016,12 @@ def siem_preview(
     body: SiemQueryBody,
     ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
-    """Fetch distinct Event IDs from SIEM without creating an analysis."""
+    """Fetch distinct SIEM identifiers without creating an analysis (legacy)."""
     host = None
     if body.host_id:
-        host = _get_org_host(db, ctx.organization_id, body.host_id)
+        host = _get_org_host(db, ctx.organization_id, body.host_id, platform)
     host_ip = body.host_ip or (host.siem_host_ip if host else None)
     if not host_ip:
         raise HTTPException(400, "Укажите HOST_IP (поле host_ip или siem_host_ip у хоста).")
@@ -979,14 +1042,16 @@ def siem_analyze(
     body: SiemQueryBody,
     ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
-    """Pull Event IDs from SIEM and create a new immutable analysis version."""
+    """Pull SIEM identifiers and create a new immutable analysis version (legacy)."""
     host = None
     if body.host_id:
         host = _get_org_host(
             db,
             ctx.organization_id,
             body.host_id,
+            platform,
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
         )
     hostname = (body.hostname or (host.hostname if host else "")).strip()
@@ -1022,6 +1087,7 @@ def siem_analyze(
             os_version=body.os_version or (host.os_version if host else None),
             description=body.description,
             organization_id=ctx.organization_id,
+            platform=platform,
         )
         # Persist HOST_IP on newly created hosts too.
         if body.save_host_ip:
@@ -1113,12 +1179,14 @@ def clickhouse_preview(
     body: ClickHouseQueryBody,
     ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     host = None
     if body.host_id:
-        host = _get_org_host(db, ctx.organization_id, body.host_id)
+        host = _get_org_host(db, ctx.organization_id, body.host_id, platform)
     try:
-        result = fetch_event_counts(db, host_ip=_clickhouse_host_ip(body, host), days=body.days)
+        fetch = fetch_windows_event_counts if platform == "windows" else fetch_event_counts
+        result = fetch(db, host_ip=_clickhouse_host_ip(body, host), days=body.days)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -1126,6 +1194,7 @@ def clickhouse_preview(
         ) from exc
     result["host_id"] = host.id if host else None
     result["hostname"] = host.hostname if host else body.hostname
+    result["platform"] = platform
     return result
 
 
@@ -1134,6 +1203,7 @@ def clickhouse_analyze(
     body: ClickHouseQueryBody,
     ctx: AuthContext = Depends(require_permission("upload.run")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     host = None
     if body.host_id:
@@ -1141,6 +1211,7 @@ def clickhouse_analyze(
             db,
             ctx.organization_id,
             body.host_id,
+            platform,
             selectinload(Host.assignments).selectinload(HostProfileAssignment.profile),
         )
     hostname = (body.hostname or (host.hostname if host else "")).strip()
@@ -1158,22 +1229,37 @@ def clickhouse_analyze(
     try:
         ip = validate_host_ip(_clickhouse_host_ip(body, host))
         days = validate_days(body.days)
-        pulled = fetch_event_counts(db, host_ip=ip, days=days)
-        if not pulled["events"]:
-            raise ValueError("ClickHouse не вернул ни одного Event ID.")
+        if platform == "windows":
+            pulled = fetch_windows_event_counts(db, host_ip=ip, days=days)
+        else:
+            pulled = fetch_event_counts(db, host_ip=ip, days=days)
         if body.save_host_ip and host is not None:
             host.siem_host_ip = ip
             db.flush()
         safe_ip = ip.replace(":", "-")
-        run = run_analysis(
-            db,
-            hostname=hostname,
-            profile_codes=codes,
-            files=[(f"clickhouse-{safe_ip}-{days}d.csv", events_to_csv_bytes(pulled["events"]))],
-            os_version=body.os_version or (host.os_version if host else None),
-            description=body.description,
-            organization_id=ctx.organization_id,
-        )
+        if platform == "windows":
+            run = run_analysis(
+                db,
+                hostname=hostname,
+                profile_codes=codes,
+                files=[(f"clickhouse-{safe_ip}-{days}d.csv", events_to_csv_bytes(pulled["events"]))],
+                os_version=body.os_version or (host.os_version if host else None),
+                description=body.description,
+                organization_id=ctx.organization_id,
+                platform=platform,
+            )
+        else:
+            run = run_analysis(
+                db,
+                hostname=hostname,
+                profile_codes=codes,
+                files=[(f"clickhouse-{safe_ip}-{days}d.csv", b"EventID\n")],
+                rules=list(pulled.get("rule_names") or []),
+                os_version=body.os_version or (host.os_version if host else None),
+                description=body.description,
+                organization_id=ctx.organization_id,
+                platform=platform,
+            )
         if body.save_host_ip:
             created = db.get(Host, run.host_id)
             if created is not None and created.siem_host_ip != ip:
@@ -1202,11 +1288,12 @@ def list_analyses(
     host_id: str | None = None,
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> list[dict]:
     stmt = (
         select(AnalysisRun)
         .join(Host, Host.id == AnalysisRun.host_id)
-        .where(Host.organization_id == ctx.organization_id)
+        .where(Host.organization_id == ctx.organization_id, Host.platform == platform)
         .options(selectinload(AnalysisRun.host))
         .order_by(AnalysisRun.analyzed_at.desc())
     )
@@ -1215,11 +1302,15 @@ def list_analyses(
     return [serialize_run(run) for run in db.scalars(stmt.limit(200)).all()]
 
 
-def _get_org_run(db: Session, organization_id: str, run_id: str, *options) -> AnalysisRun:
+def _get_org_run(db: Session, organization_id: str, run_id: str, platform: str, *options) -> AnalysisRun:
     stmt = (
         select(AnalysisRun)
         .join(Host, Host.id == AnalysisRun.host_id)
-        .where(AnalysisRun.id == run_id, Host.organization_id == organization_id)
+        .where(
+            AnalysisRun.id == run_id,
+            Host.organization_id == organization_id,
+            Host.platform == platform,
+        )
     )
     if options:
         stmt = stmt.options(*options)
@@ -1234,11 +1325,13 @@ def get_analysis(
     run_id: str,
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
     run = _get_org_run(
         db,
         ctx.organization_id,
         run_id,
+        platform,
         selectinload(AnalysisRun.host),
         selectinload(AnalysisRun.events),
         selectinload(AnalysisRun.recommendations),
@@ -1295,12 +1388,13 @@ def get_diff(
     base_run_id: str | None = None,
     ctx: AuthContext = Depends(require_permission("analyses.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
-    run = _get_org_run(db, ctx.organization_id, run_id, selectinload(AnalysisRun.snapshot))
+    run = _get_org_run(db, ctx.organization_id, run_id, platform, selectinload(AnalysisRun.snapshot))
     if run.snapshot is None:
         raise HTTPException(404, "Анализ не найден")
     if base_run_id:
-        base = _get_org_run(db, ctx.organization_id, base_run_id, selectinload(AnalysisRun.snapshot))
+        base = _get_org_run(db, ctx.organization_id, base_run_id, platform, selectinload(AnalysisRun.snapshot))
     else:
         base = db.scalar(
             select(AnalysisRun)
@@ -1331,10 +1425,11 @@ def export_analysis(
     fmt: str,
     ctx: AuthContext = Depends(require_permission("analyses.export")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> Response:
     if fmt not in EXPORTERS:
         raise HTTPException(400, "Формат: json, csv, xlsx, html, pdf")
-    detail = get_analysis(run_id, ctx, db)
+    detail = get_analysis(run_id, ctx, db, platform)
     payload = build_report_payload(detail, detail["events"], detail["recommendations"], detail.get("diff"))
     media, ext, exporter = EXPORTERS[fmt]
     data = exporter(payload)
@@ -1347,8 +1442,16 @@ def export_analysis(
 
 
 @router.get("/baselines")
-def list_baselines(ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> list[dict]:
-    profiles = db.scalars(select(BaselineProfile).options(selectinload(BaselineProfile.requirements))).all()
+def list_baselines(
+    ctx: AuthContext = Depends(require_permission("baselines.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> list[dict]:
+    profiles = db.scalars(
+        select(BaselineProfile)
+        .where(BaselineProfile.platform == platform)
+        .options(selectinload(BaselineProfile.requirements))
+    ).all()
     result = []
     for profile in profiles:
         host_count = db.scalar(
@@ -1360,6 +1463,7 @@ def list_baselines(ctx: AuthContext = Depends(require_permission('baselines.read
                 "code": profile.code,
                 "name": profile.name,
                 "description": profile.description,
+                "platform": profile.platform,
                 "is_builtin": profile.is_builtin,
                 "current_version": profile.current_version,
                 "requirement_count": len(profile.requirements),
@@ -1372,19 +1476,29 @@ def list_baselines(ctx: AuthContext = Depends(require_permission('baselines.read
 
 
 @router.post("/baselines")
-def create_baseline(body: ProfileCreate, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
+def create_baseline(
+    body: ProfileCreate,
+    ctx: AuthContext = Depends(require_permission("baselines.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
     try:
-        profile = create_profile(db, body.code, body.name, body.description)
+        profile = create_profile(db, body.code, body.name, body.description, platform=platform)
     except ValueError as exc:
         raise _err(exc) from exc
-    return {"id": profile.id, "code": profile.code, "name": profile.name}
+    return {"id": profile.id, "code": profile.code, "name": profile.name, "platform": profile.platform}
 
 
 @router.get("/baselines/{profile_id}")
-def get_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> dict:
+def get_baseline(
+    profile_id: str,
+    ctx: AuthContext = Depends(require_permission("baselines.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
     profile = db.scalar(
         select(BaselineProfile)
-        .where(BaselineProfile.id == profile_id)
+        .where(BaselineProfile.id == profile_id, BaselineProfile.platform == platform)
         .options(selectinload(BaselineProfile.requirements), selectinload(BaselineProfile.versions))
     )
     if profile is None:
@@ -1394,6 +1508,7 @@ def get_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission(
         "code": profile.code,
         "name": profile.name,
         "description": profile.description,
+        "platform": profile.platform,
         "is_builtin": profile.is_builtin,
         "current_version": profile.current_version,
         "requirements": [
@@ -1434,17 +1549,39 @@ def get_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission(
     }
 
 
+def _assert_profile_platform(db: Session, profile_id: str, platform: str) -> BaselineProfile:
+    profile = db.scalar(
+        select(BaselineProfile).where(BaselineProfile.id == profile_id, BaselineProfile.platform == platform)
+    )
+    if profile is None:
+        raise HTTPException(404, "Профиль не найден")
+    return profile
+
+
 @router.patch("/baselines/{profile_id}")
-def patch_baseline(profile_id: str, body: ProfileUpdate, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
+def patch_baseline(
+    profile_id: str,
+    body: ProfileUpdate,
+    ctx: AuthContext = Depends(require_permission("baselines.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    _assert_profile_platform(db, profile_id, platform)
     try:
         update_profile(db, profile_id, body.name, body.description)
     except ValueError as exc:
         raise _err(exc) from exc
-    return get_baseline(profile_id, ctx, db)
+    return get_baseline(profile_id, ctx, db, platform)
 
 
 @router.delete("/baselines/{profile_id}")
-def remove_baseline(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
+def remove_baseline(
+    profile_id: str,
+    ctx: AuthContext = Depends(require_permission("baselines.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    _assert_profile_platform(db, profile_id, platform)
     try:
         delete_profile(db, profile_id)
     except ValueError as exc:
@@ -1453,7 +1590,14 @@ def remove_baseline(profile_id: str, ctx: AuthContext = Depends(require_permissi
 
 
 @router.post("/baselines/{profile_id}/requirements")
-def create_requirement(profile_id: str, body: RequirementIn, ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
+def create_requirement(
+    profile_id: str,
+    body: RequirementIn,
+    ctx: AuthContext = Depends(require_permission("baselines.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    _assert_profile_platform(db, profile_id, platform)
     try:
         req = add_requirement(db, profile_id, body.model_dump())
     except ValueError as exc:
@@ -1480,7 +1624,13 @@ def remove_requirement(requirement_id: str, ctx: AuthContext = Depends(require_p
 
 
 @router.get("/baselines/{profile_id}/export")
-def baseline_export(profile_id: str, ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> Response:
+def baseline_export(
+    profile_id: str,
+    ctx: AuthContext = Depends(require_permission("baselines.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> Response:
+    _assert_profile_platform(db, profile_id, platform)
     try:
         payload = export_profile(db, profile_id)
     except ValueError as exc:
@@ -1490,17 +1640,32 @@ def baseline_export(profile_id: str, ctx: AuthContext = Depends(require_permissi
 
 
 @router.post("/baselines/import")
-async def baseline_import(file: UploadFile = File(...), replace: bool = Form(False), ctx: AuthContext = Depends(require_permission('baselines.write')), db: Session = Depends(get_db)) -> dict:
+async def baseline_import(
+    file: UploadFile = File(...),
+    replace: bool = Form(False),
+    ctx: AuthContext = Depends(require_permission("baselines.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
     payload = json.loads((await file.read()).decode("utf-8"))
+    payload["platform"] = platform
     try:
         profile = import_profile(db, payload, replace=replace)
     except ValueError as exc:
         raise _err(exc) from exc
-    return {"id": profile.id, "code": profile.code, "requirement_count": len(profile.requirements)}
+    return {"id": profile.id, "code": profile.code, "requirement_count": len(profile.requirements), "platform": profile.platform}
 
 
 @router.get("/baselines/{profile_id}/versions/diff")
-def baseline_version_diff(profile_id: str, left: int = Query(...), right: int = Query(...), ctx: AuthContext = Depends(require_permission('baselines.read')), db: Session = Depends(get_db)) -> dict:
+def baseline_version_diff(
+    profile_id: str,
+    left: int = Query(...),
+    right: int = Query(...),
+    ctx: AuthContext = Depends(require_permission("baselines.read")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    _assert_profile_platform(db, profile_id, platform)
     try:
         return compare_baseline_versions(db, profile_id, left, right)
     except ValueError as exc:
@@ -1514,9 +1679,23 @@ def list_events(
     mitre: str | None = None,
     ctx: AuthContext = Depends(require_permission("catalog.read")),
     db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
 ) -> dict:
+    # Windows Event ID catalog is WEBA-only; LEBA uses OAC SIEM rules instead.
+    if platform != "windows":
+        return {
+            "notice": "Каталог Event ID относится к режиму WEBA (Windows). Для Linux используйте правила SIEM в Каталоге событий.",
+            "items": [],
+            "count": 0,
+            "platform": platform,
+        }
     rows = db.scalars(select(EventCatalog).order_by(EventCatalog.event_id, EventCatalog.channel)).all()
-    reqs = db.scalars(select(BaselineRequirement).options(selectinload(BaselineRequirement.profile))).all()
+    reqs = db.scalars(
+        select(BaselineRequirement)
+        .options(selectinload(BaselineRequirement.profile))
+        .join(BaselineProfile, BaselineProfile.id == BaselineRequirement.profile_id)
+        .where(BaselineProfile.platform == "windows")
+    ).all()
     profiles_by_event: dict[str, set[str]] = {}
     for req in reqs:
         key = f"{req.event_id}|{req.channel}|{req.provider}"
@@ -1593,7 +1772,14 @@ def get_event(event_id: str, ctx: AuthContext = Depends(require_permission("cata
 
 
 @router.post("/events")
-def create_event(body: CatalogCreate, ctx: AuthContext = Depends(require_permission("catalog.write")), db: Session = Depends(get_db)) -> dict:
+def create_event(
+    body: CatalogCreate,
+    ctx: AuthContext = Depends(require_permission("catalog.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    if platform != "windows":
+        raise HTTPException(400, "Каталог Event ID редактируется только в режиме WEBA (Windows).")
     if body.default_severity not in SEVERITIES:
         raise HTTPException(400, "Некорректная критичность")
     exists = db.scalar(
@@ -1614,7 +1800,15 @@ def create_event(body: CatalogCreate, ctx: AuthContext = Depends(require_permiss
 
 
 @router.patch("/events/{event_id}")
-def patch_event(event_id: str, body: CatalogUpdate, ctx: AuthContext = Depends(require_permission("catalog.write")), db: Session = Depends(get_db)) -> dict:
+def patch_event(
+    event_id: str,
+    body: CatalogUpdate,
+    ctx: AuthContext = Depends(require_permission("catalog.write")),
+    db: Session = Depends(get_db),
+    platform: str = Depends(get_platform),
+) -> dict:
+    if platform != "windows":
+        raise HTTPException(400, "Каталог Event ID редактируется только в режиме WEBA (Windows).")
     row = db.get(EventCatalog, event_id)
     if row is None:
         raise HTTPException(404, "Событие не найдено")
@@ -1650,6 +1844,51 @@ def list_mitre(ctx: AuthContext = Depends(require_permission('catalog.read')), d
     ]
 
 
+@router.get("/settings/oac-rules")
+def oac_rule_map_view(
+    ctx: AuthContext = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    catalog = oac_catalog()
+    return {
+        "temporary": False,
+        "fixed": True,
+        "categories": [
+            {
+                "id": item["id"],
+                "clause": item["clause"],
+                "title": item["title"],
+                "orders": item["orders"],
+                "rules": item.get("rules") or [],
+            }
+            for item in catalog["categories"]
+        ],
+        **get_rule_map(db),
+    }
+
+
+@router.put("/settings/oac-rules")
+def oac_rule_map_save(
+    body: OacRuleMapBody,
+    ctx: AuthContext = Depends(require_permission("settings.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    raise HTTPException(400, "Привязки правил зафиксированы в продукте. Смотрите Каталог событий.")
+
+
+@router.post("/settings/oac-rules/discover")
+def oac_rule_discover(
+    body: OacRuleDiscoverBody,
+    ctx: AuthContext = Depends(require_permission("settings.write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        found = fetch_rule_catalog(db, host_ip=body.host_ip, days=body.days)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return found
+
+
 @router.get("/settings")
 def settings_view(
     ctx: AuthContext = Depends(require_permission("settings.read")),
@@ -1662,7 +1901,7 @@ def settings_view(
     except Exception:
         ok = False
     return {
-        "application_name": "Windows Event Baseline Compliance Analyzer",
+        "application_name": "Linux Event Baseline Compliance Analyzer",
         "app_version": settings.app_version,
         "github_repo": settings.github_repo,
         "database_ok": ok,
@@ -1834,7 +2073,7 @@ def _request_host_update(*, db: Session, hard: bool = False, to_version: str | N
         "message": (
             "Hard update запрошен: хост сбросит tracked-файлы, checkout тега и пересоберёт образы без кэша."
             if hard
-            else "Обновление запрошено. Хост применит его через systemd (weba-update.path)."
+            else "Обновление запрошено. Хост применит его через systemd (leba-update.path)."
         ),
         "marker": str(marker),
     }

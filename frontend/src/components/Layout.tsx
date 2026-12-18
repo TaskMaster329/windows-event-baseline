@@ -1,8 +1,24 @@
 import { Link, NavLink, Navigate, useLocation } from "react-router-dom";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../auth";
+import PlatformWave, {
+  buildWavePayload,
+  prefersReducedMotion,
+  readPendingWave,
+  stashWave,
+  type WavePayload,
+} from "./PlatformWave";
+import {
+  applyPlatformTheme,
+  getPlatform,
+  otherPlatform,
+  platformLabel,
+  platformTitle,
+  setPlatform,
+  type Platform,
+} from "../platform";
 
-type NavItem = { to: string; label: string; perm: string; end?: boolean };
+type NavItem = { to: string; label: string; perm: string; end?: boolean; platforms?: Platform[] };
 type NavGroup = { title: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
@@ -16,8 +32,6 @@ const NAV_GROUPS: NavGroup[] = [
       { to: "/hosts", label: "Хосты", perm: "hosts.read" },
       { to: "/matrix", label: "Сводный режим", perm: "matrix.read" },
       { to: "/oac", label: "Приказы ОАЦ", perm: "analyses.read" },
-      { to: "/upload", label: "Загрузка CSV", perm: "upload.run" },
-      { to: "/siem", label: "SIEM", perm: "upload.run" },
       { to: "/clickhouse", label: "ClickHouse", perm: "upload.run" },
       { to: "/history", label: "История анализов", perm: "analyses.read" },
       { to: "/reports", label: "Отчёты", perm: "analyses.export" },
@@ -48,8 +62,6 @@ const BREADCRUMB_LABELS: Record<string, string> = {
   hosts: "Хосты",
   matrix: "Сводный режим",
   oac: "Приказы ОАЦ",
-  upload: "Загрузка CSV",
-  siem: "SIEM",
   clickhouse: "ClickHouse",
   history: "История анализов",
   reports: "Отчёты",
@@ -100,19 +112,35 @@ function Breadcrumbs() {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { authMode, token, ready, organizations, orgId, setOrgId, user, role, logout, can } = useAuth();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("weba-sidebar") === "collapsed");
-  const [dark, setDark] = useState(() => localStorage.getItem("weba-theme") === "dark");
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("leba-sidebar") === "collapsed");
+  const [dark, setDark] = useState(() => localStorage.getItem("leba-theme") === "dark");
+  const [platform, setPlatformState] = useState<Platform>(() => getPlatform());
   const [menuOpen, setMenuOpen] = useState(false);
+  const [waveMode, setWaveMode] = useState<"idle" | "cover" | "reveal">("idle");
+  const [wavePayload, setWavePayload] = useState<WavePayload | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const switchRef = useRef<HTMLButtonElement>(null);
+  const switchingRef = useRef<false | "armed" | "done">(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("weba-theme", dark ? "dark" : "light");
+    localStorage.setItem("leba-theme", dark ? "dark" : "light");
   }, [dark]);
 
   useEffect(() => {
-    localStorage.setItem("weba-sidebar", collapsed ? "collapsed" : "expanded");
+    applyPlatformTheme(platform);
+  }, [platform]);
+
+  useEffect(() => {
+    localStorage.setItem("leba-sidebar", collapsed ? "collapsed" : "expanded");
   }, [collapsed]);
+
+  useEffect(() => {
+    const pending = readPendingWave();
+    if (!pending || prefersReducedMotion()) return;
+    setWavePayload(pending);
+    setWaveMode("reveal");
+  }, []);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -122,13 +150,46 @@ export default function Layout({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("click", onDocClick);
   }, []);
 
+  function finishPlatformSwitch(next: Platform) {
+    if (switchingRef.current === "done") return;
+    switchingRef.current = "done";
+    setPlatform(next);
+    setPlatformState(next);
+    window.location.assign("/");
+  }
+
+  function switchPlatform() {
+    if (switchingRef.current) return;
+    const next = otherPlatform(platform);
+    const btn = switchRef.current;
+    const rect = btn?.getBoundingClientRect();
+    const x = rect ? rect.left + rect.width / 2 : window.innerWidth * 0.82;
+    const y = rect ? rect.top + rect.height / 2 : 28;
+    const payload = buildWavePayload(next, x, y);
+
+    if (prefersReducedMotion()) {
+      switchingRef.current = "armed";
+      finishPlatformSwitch(next);
+      return;
+    }
+
+    switchingRef.current = "armed";
+    stashWave(payload);
+    setWavePayload(payload);
+    setWaveMode("cover");
+    // Safety only — normal path is PlatformWave onCovered after rAF animation.
+    window.setTimeout(() => finishPlatformSwitch(next), 2200);
+  }
+
   const visibleGroups = useMemo(
     () =>
       NAV_GROUPS.map((group) => ({
         ...group,
-        items: group.items.filter((item) => can(item.perm)),
+        items: group.items.filter(
+          (item) => can(item.perm) && (!item.platforms || item.platforms.includes(platform))
+        ),
       })).filter((group) => group.items.length > 0),
-    [can]
+    [can, platform]
   );
 
   if (!ready) {
@@ -150,22 +211,36 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen">
+      <PlatformWave
+        mode={waveMode}
+        payload={wavePayload}
+        onCovered={() => {
+          if (!wavePayload) return;
+          finishPlatformSwitch(wavePayload.next);
+        }}
+        onRevealed={() => {
+          setWaveMode("idle");
+          setWavePayload(null);
+        }}
+      />
       <div className={`min-h-screen lg:grid ${collapsed ? "lg:grid-cols-[4.5rem_1fr]" : "lg:grid-cols-[16rem_1fr]"}`}>
         <aside
           className={`relative flex flex-col overflow-hidden border-b border-ink-700/80 bg-ink-900 text-paper-100 lg:border-b-0 lg:border-r lg:border-ink-800 ${sidebarWidth}`}
         >
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(600px_280px_at_0%_0%,rgba(20,184,166,0.16),transparent_60%)]" aria-hidden />
+          <div className="sidebar-glow pointer-events-none absolute inset-0" aria-hidden />
           <div className={`relative flex items-center gap-3 border-b border-white/5 p-3 ${collapsed ? "justify-center" : ""}`}>
-            <Link to="/" className={`flex items-center gap-3 ${collapsed ? "" : "min-w-0"}`} title="WEBA">
+            <Link to="/" className={`flex items-center gap-3 ${collapsed ? "" : "min-w-0"}`} title="Event Analyzer">
               <img
                 src={collapsed ? "/logo-64.png" : "/logo-64.png"}
-                alt="WEBA"
+                alt="Event Analyzer"
                 className={`rounded-xl shadow-soft ${collapsed ? "h-9 w-9" : "h-10 w-10"}`}
               />
               {!collapsed && (
                 <div className="min-w-0">
-                  <div className="text-lg font-extrabold tracking-tight text-white">WEBA</div>
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-bright/80">SOC Platform</div>
+                  <div className="text-lg font-extrabold tracking-tight text-white">Event Analyzer</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-bright/80">
+                    {platformLabel(platform)} · {platformTitle(platform)}
+                  </div>
                 </div>
               )}
             </Link>
@@ -245,6 +320,16 @@ export default function Layout({ children }: { children: ReactNode }) {
                   </select>
                 </label>
               )}
+              <button
+                ref={switchRef}
+                type="button"
+                className="btn-primary py-1.5"
+                onClick={switchPlatform}
+                disabled={waveMode === "cover"}
+                title={`Сейчас ${platformLabel(platform)} (${platformTitle(platform)})`}
+              >
+                Переход в {platformLabel(otherPlatform(platform))}
+              </button>
               <button
                 type="button"
                 className="btn-ghost py-1.5"

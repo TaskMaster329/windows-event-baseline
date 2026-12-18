@@ -39,7 +39,10 @@ def get_or_create_host(
     os_version: str | None = None,
     description: str | None = None,
     organization_id: str | None = None,
+    platform: str = "linux",
 ) -> Host:
+    from app.platform import normalize_platform
+
     hostname = hostname.strip()
     if not hostname:
         raise ValueError("Hostname обязателен.")
@@ -47,26 +50,34 @@ def get_or_create_host(
         raise ValueError("Нужен хотя бы один Baseline-профиль.")
     if not organization_id:
         raise ValueError("organization_id обязателен.")
+    platform = normalize_platform(platform)
     normalized = normalize_hostname(hostname)
     host = db.scalar(
         select(Host).where(
             Host.organization_id == organization_id,
             Host.hostname_normalized == normalized,
+            Host.platform == platform,
         )
     )
     profiles = list(
-        db.scalars(select(BaselineProfile).where(BaselineProfile.code.in_(profile_codes))).all()
+        db.scalars(
+            select(BaselineProfile).where(
+                BaselineProfile.code.in_(profile_codes),
+                BaselineProfile.platform == platform,
+            )
+        ).all()
     )
     found = {item.code for item in profiles}
     missing = [code for code in profile_codes if code not in found]
     if missing:
-        raise ValueError(f"Неизвестные профили: {', '.join(missing)}")
+        raise ValueError(f"Неизвестные профили для {platform}: {', '.join(missing)}")
 
     if host is None:
         host = Host(
             organization_id=organization_id,
             hostname=hostname,
             hostname_normalized=normalized,
+            platform=platform,
             os_version=os_version,
             description=description,
         )
@@ -177,13 +188,14 @@ def run_analysis_from_event_ids(
     os_version: str | None = None,
     description: str | None = None,
     organization_id: str | None = None,
+    platform: str = "windows",
 ) -> AnalysisRun:
     """Create an analysis version from a list of Event IDs (e.g. SIEM query result)."""
     from app.services.siem import event_ids_to_csv_bytes
 
     unique = sorted({int(eid) for eid in event_ids})
     if not unique:
-        raise ValueError("SIEM не вернул ни одного Event ID.")
+        raise ValueError("SIEM не вернул ни одного идентификатора события.")
     csv_bytes = event_ids_to_csv_bytes(unique)
     return run_analysis(
         db,
@@ -193,6 +205,7 @@ def run_analysis_from_event_ids(
         os_version=os_version,
         description=description,
         organization_id=organization_id,
+        platform=platform,
     )
 
 
@@ -207,11 +220,13 @@ def run_analysis(
     os_version: str | None = None,
     description: str | None = None,
     organization_id: str | None = None,
+    rules: list[str] | None = None,
+    platform: str = "linux",
 ) -> AnalysisRun:
     """Run one analysis for a host.
 
     ``files`` is a list of (filename, content) CSV exports for the same host —
-    typically weekly slices that together cover a longer window. Event IDs are
+    typically weekly slices that together cover a longer window. Identifiers are
     unioned before baseline matching; one immutable analysis version is created.
     """
     upload_files = list(files or [])
@@ -239,6 +254,7 @@ def run_analysis(
         os_version=os_version,
         description=description,
         organization_id=organization_id,
+        platform=platform,
     )
     next_version = (
         db.scalar(select(func.coalesce(func.max(AnalysisRun.version_number), 0)).where(AnalysisRun.host_id == host.id))
@@ -379,17 +395,21 @@ def run_analysis(
                 )
             )
 
+    detected_rows = [
+        {
+            "event_id": item.event_id,
+            "channel": item.channel,
+            "provider": item.provider,
+            "name": "",
+            "key": requirement_key(item.event_id, item.channel, item.provider),
+        }
+        for item in detected
+    ]
+    if rules is not None:
+        detected_rows.append({"rule_mode": True})
+        detected_rows.extend({"rule_name": name} for name in rules if str(name).strip())
     snapshot_payload = {
-        "detected": [
-            {
-                "event_id": item.event_id,
-                "channel": item.channel,
-                "provider": item.provider,
-                "name": "",
-                "key": requirement_key(item.event_id, item.channel, item.provider),
-            }
-            for item in detected
-        ],
+        "detected": detected_rows,
         "requirements": _requirement_snapshot(requirements),
         "baseline_versions": baseline_versions,
     }
@@ -499,6 +519,7 @@ def serialize_host(host: Host) -> dict:
     return {
         "id": host.id,
         "hostname": host.hostname,
+        "platform": getattr(host, "platform", None) or "linux",
         "os_version": host.os_version,
         "description": host.description,
         "siem_host_ip": getattr(host, "siem_host_ip", None),

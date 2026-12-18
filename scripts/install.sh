@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Install WEBA on a bare Ubuntu/Debian host into /opt/weba.
+# Install Event Analyzer on a bare Ubuntu/Debian host into /opt/ea.
 #
 # curl -fsSL https://raw.githubusercontent.com/TaskMaster329/windows-event-baseline/main/scripts/install.sh | sudo bash
 #
 # Env:
-#   WEBA_INSTALL_DIR  WEBA_REPO_URL  WEBA_REPO_REF  WEBA_PUBLIC_HOST
+#   EA_INSTALL_DIR / WEBA_INSTALL_DIR  WEBA_REPO_URL  WEBA_REPO_REF  WEBA_PUBLIC_HOST
 #   WEBA_PORT  WEBA_HTTP_PORT  WEBA_SKIP_CLONE  WEBA_VERBOSE=1
 set -euo pipefail
 
 REPO_URL="${WEBA_REPO_URL:-https://github.com/TaskMaster329/windows-event-baseline.git}"
 REPO_REF="${WEBA_REPO_REF:-main}"
-INSTALL_DIR="${WEBA_INSTALL_DIR:-/opt/weba}"
+INSTALL_DIR="${EA_INSTALL_DIR:-${WEBA_INSTALL_DIR:-/opt/ea}}"
 PUBLIC_HOST="${WEBA_PUBLIC_HOST:-}"
 WEBA_PORT="${WEBA_PORT:-443}"
 WEBA_HTTP_PORT="${WEBA_HTTP_PORT:-80}"
@@ -31,8 +31,8 @@ fi
 banner() {
   echo
   echo "${C_CYAN}${C_BOLD} ╭──────────────────────────────────────────╮${C_RESET}"
-  echo "${C_CYAN}${C_BOLD} │ WEBA Installer                           │${C_RESET}"
-  echo "${C_CYAN}${C_BOLD} │ Windows Event Baseline Analyzer          │${C_RESET}"
+  echo "${C_CYAN}${C_BOLD} │ Event Analyzer Installer                 │${C_RESET}"
+  echo "${C_CYAN}${C_BOLD} │ WEBA / LEBA dual-platform appliance      │${C_RESET}"
   echo "${C_CYAN}${C_BOLD} ╰──────────────────────────────────────────╯${C_RESET}"
   echo
   echo "  ${C_DIM}Quiet install · details → ${LOG_FILE}${C_RESET}"
@@ -294,18 +294,10 @@ step_service() {
     "$INSTALL_DIR/scripts/hard-update.sh" \
     "$INSTALL_DIR/scripts/ensure-tls-cert.sh" \
     "$INSTALL_DIR/scripts/install.sh"
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba.service" /etc/systemd/system/weba.service
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.service" /etc/systemd/system/weba-update.service
-  install -m 0644 "$INSTALL_DIR/packaging/systemd/weba-update.path" /etc/systemd/system/weba-update.path
-  # Patch install path if non-default
-  if [[ "$INSTALL_DIR" != "/opt/weba" ]]; then
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba.service
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba-update.service
-    sed -i "s|/opt/weba|${INSTALL_DIR}|g" /etc/systemd/system/weba-update.path
-  fi
-  run_quiet "Failed to reload systemd" systemctl daemon-reload
-  run_quiet "Failed to enable service" systemctl enable weba.service
-  run_quiet "Failed to enable update watcher" systemctl enable --now weba-update.path
+  # shellcheck source=/dev/null
+  source "$INSTALL_DIR/scripts/install-root.sh"
+  ea_install_systemd_units "$INSTALL_DIR"
+  run_quiet "Failed to enable update watcher" systemctl enable --now ea-update.path
   ok_step "Service registered"
 }
 
@@ -314,14 +306,14 @@ step_build_start() {
   run_quiet "Failed to build images" bash "$INSTALL_DIR/scripts/systemd-exec.sh" build
   ok_step "Images built"
 
-  begin_step "Starting WEBA"
+  begin_step "Starting Event Analyzer"
   {
     echo
-    echo "──── $(date -Is) :: systemctl start weba"
-    if systemctl is-active --quiet weba.service 2>/dev/null; then
-      systemctl restart weba.service
+    echo "──── $(date -Is) :: systemctl start ea"
+    if systemctl is-active --quiet ea.service 2>/dev/null; then
+      systemctl restart ea.service
     else
-      systemctl start weba.service
+      systemctl start ea.service
     fi
   } >>"$LOG_FILE" 2>&1 || {
     {
@@ -329,7 +321,7 @@ step_build_start() {
       docker compose --env-file "$INSTALL_DIR/deploy/.env" -f "$INSTALL_DIR/deploy/docker-compose.yml" ps -a 2>&1 || true
       docker compose --env-file "$INSTALL_DIR/deploy/.env" -f "$INSTALL_DIR/deploy/docker-compose.yml" logs --tail=120 api 2>&1 || true
     } >>"$LOG_FILE" 2>&1 || true
-    die "Failed to start weba.service (see api logs above / journalctl -u weba -n 80)"
+    die "Failed to start ea.service (see api logs above / journalctl -u ea -n 80)"
   }
   ok_step "Service started"
 }

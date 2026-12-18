@@ -1,12 +1,42 @@
 #!/bin/bash
-# WEBA offline .deb postinst — no internet required.
+# WEBA / Event Analyzer offline .deb postinst — no internet required.
 set -euo pipefail
 
-INSTALL_DIR="${WEBA_INSTALL_DIR:-/opt/weba}"
+INSTALL_DIR="${EA_INSTALL_DIR:-${WEBA_INSTALL_DIR:-/opt/ea}}"
+LEGACY_DIR="/opt/weba"
 OFFLINE="${INSTALL_DIR}/offline"
 
 log() { echo "weba: $*"; }
 die() { echo "weba: ERROR: $*" >&2; exit 1; }
+
+migrate_legacy_runtime() {
+  # New package stages under /opt/ea; keep runtime from previous /opt/weba installs.
+  if [[ ! -d "$LEGACY_DIR" || -L "$LEGACY_DIR" ]]; then
+    return 0
+  fi
+  log "Migrating runtime from ${LEGACY_DIR} → ${INSTALL_DIR}"
+  mkdir -p "$INSTALL_DIR"
+  # shellcheck source=/dev/null
+  if [[ -f "${INSTALL_DIR}/scripts/install-root.sh" ]]; then
+    # Prefer shared helper when present in the unpacked tree.
+    # Override set -u locals by running in a subshell function scope via source.
+    # shellcheck disable=SC1091
+    source "${INSTALL_DIR}/scripts/install-root.sh"
+    ea_stop_services || true
+    INSTALL_DIR="$(ea_migrate_legacy_root "$INSTALL_DIR")"
+    export EA_INSTALL_DIR="$INSTALL_DIR" WEBA_INSTALL_DIR="$INSTALL_DIR"
+    OFFLINE="${INSTALL_DIR}/offline"
+    return 0
+  fi
+  # Fallback without helper (should not happen for 1.8.0+).
+  for rel in data backups deploy/.env deploy/certs configs/backend.env; do
+    if [[ -e "${LEGACY_DIR}/${rel}" && ! -e "${INSTALL_DIR}/${rel}" ]]; then
+      mkdir -p "$(dirname "${INSTALL_DIR}/${rel}")"
+      mv "${LEGACY_DIR}/${rel}" "${INSTALL_DIR}/${rel}"
+    fi
+  done
+  ln -sfn "$INSTALL_DIR" "$LEGACY_DIR" 2>/dev/null || true
+}
 
 ensure_docker() {
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
@@ -17,12 +47,9 @@ ensure_docker() {
   local debdir="${OFFLINE}/docker-debs"
   if [[ -d "$debdir" ]] && compgen -G "${debdir}/*.deb" >/dev/null; then
     log "Installing bundled Docker Engine packages (offline)…"
-    # Order: containerd → docker-ce-cli → docker-ce → plugins
     # shellcheck disable=SC2086
     dpkg -i ${debdir}/*.deb || true
-    # Resolve dependency order without network if possible
     if ! command -v docker >/dev/null 2>&1; then
-      # Retry in dependency-friendly batches
       dpkg -i "${debdir}"/containerd.io_*.deb 2>/dev/null || true
       dpkg -i "${debdir}"/docker-ce-cli_*.deb 2>/dev/null || true
       dpkg -i "${debdir}"/docker-ce_*.deb 2>/dev/null || true
@@ -64,7 +91,7 @@ print_bootstrap() {
     if [[ -f "$cred" ]] && grep -q '^email=' "$cred" && grep -q '^password=' "$cred"; then
       echo
       echo "============================================================"
-      echo " WEBA primary admin credentials (DELETE after first login)"
+      echo " Event Analyzer admin credentials (DELETE after first login)"
       echo "============================================================"
       awk -F= '/^email=/{print " Email:    " substr($0,7)} /^password=/{print " Password: " substr($0,10)}' "$cred"
       echo " File:     ${cred}"
@@ -80,6 +107,8 @@ print_bootstrap() {
 
 case "${1:-}" in
   configure)
+    migrate_legacy_runtime
+
     chmod 0755 \
       "${INSTALL_DIR}/scripts/"*.sh \
       2>/dev/null || true
@@ -91,15 +120,17 @@ case "${1:-}" in
     load_images
     bash "${INSTALL_DIR}/scripts/offline-configure.sh" "${INSTALL_DIR}"
 
-    systemctl enable weba.service
+    systemctl enable ea.service
     # Update watcher is optional offline (no GitHub); keep path disabled by default
+    systemctl disable ea-update.path >/dev/null 2>&1 || true
     systemctl disable weba-update.path >/dev/null 2>&1 || true
 
-    log "Starting weba.service…"
-    systemctl start weba.service || die "weba.service failed — see journalctl -u weba -n 80"
+    log "Starting ea.service…"
+    systemctl start ea.service || die "ea.service failed — see journalctl -u ea -n 80"
 
     print_bootstrap
     log "UI: https://$(hostname -I 2>/dev/null | awk '{print $1}'):443/  (self-signed TLS)"
+    log "Install dir: ${INSTALL_DIR}"
     ;;
 esac
 

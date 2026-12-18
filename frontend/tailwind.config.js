@@ -23,10 +23,10 @@ export default {
           300: "#A8B6C6",
         },
         accent: {
-          DEFAULT: "#0D9488",
-          soft: "#CCFBF1",
-          muted: "#0F766E",
-          bright: "#14B8A6",
+          DEFAULT: "var(--accent)",
+          soft: "var(--accent-soft)",
+          muted: "var(--accent-muted)",
+          bright: "var(--accent-bright)",
         },
         soc: {
           border: "#1C273A",

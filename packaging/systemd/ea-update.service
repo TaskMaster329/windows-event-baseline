@@ -1,0 +1,11 @@
+[Unit]
+Description=Event Analyzer apply update
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=EA_INSTALL_DIR=/opt/ea
+Environment=WEBA_INSTALL_DIR=/opt/ea
+# Always invoke via bash: git checkout may restore scripts without +x (mode 644).
+ExecStart=/bin/bash /opt/ea/scripts/apply-update.sh
