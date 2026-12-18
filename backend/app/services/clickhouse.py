@@ -10,7 +10,6 @@ import csv
 import io
 import logging
 import re
-import uuid
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -366,41 +365,58 @@ def _request_parts(
     sql: str,
     params: dict[str, str],
     *,
-    session_id: str | None = None,
-    readonly: str = "1",
+    tenant: str = "",
+    max_execution_time: int = 60,
 ) -> tuple[str, dict[str, str], str]:
     query = {
         "database": cfg["database"],
-        "readonly": readonly,
-        "max_execution_time": "30",
+        # Keep server kill-switch aligned with the HTTP client read timeout.
+        "max_execution_time": str(max(15, int(max_execution_time))),
         "max_result_rows": "10000",
         "result_overflow_mode": "throw",
+        "wait_end_of_query": "1",
         **{f"param_{key}": value for key, value in params.items()},
     }
-    if session_id:
-        query["session_id"] = session_id
-        query["session_timeout"] = "60"
+    # Tenant via URL setting — one request, no session_id / SET round-trip
+    # (two-step HTTP sessions were getting Errno 104 from CH/proxies).
+    if tenant:
+        query[TENANT_SETTING] = tenant
+        query["readonly"] = "2"
+    else:
+        query["readonly"] = "1"
     url = f"{cfg['base_url']}/?{urlencode(query)}"
     headers = {
         "X-ClickHouse-User": cfg["username"],
         "Accept": "application/json",
+        # Avoid keep-alive reuse against CH proxies that reset half-open sessions.
+        "Connection": "close",
     }
     if cfg.get("password"):
         headers["X-ClickHouse-Key"] = cfg["password"]
     return url, headers, sql
 
 
-def _public_params(params: dict[str, str]) -> dict[str, str]:
-    return {key: value for key, value in params.items() if key != "tenant"}
+def _is_retryable_http_error(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.ReadError,
+            httpx.ReadTimeout,
+            httpx.RemoteProtocolError,
+            httpx.WriteError,
+            httpx.WriteTimeout,
+        ),
+    ):
+        return True
+    msg = str(exc).lower()
+    return "connection reset" in msg or "errno 104" in msg or "broken pipe" in msg
 
 
 def _execute(cfg: dict[str, Any], sql: str, params: dict[str, str], *, timeout_sec: float) -> dict[str, Any]:
     tenant = validate_tenant_id(str(cfg.get("tenant_id") or ""))
-    # SET is session-scoped. HTTP has no session unless both statements share session_id.
-    # readonly=2 allows SET of settings and still blocks data changes. readonly=1 rejects SET.
-    session_id = uuid.uuid4().hex if tenant else None
-    readonly = "2" if tenant else "1"
-    safe_params = _public_params(params)
+    exec_time = max(30, int(timeout_sec))
     debug_base = {
         "method": "POST",
         "database": cfg["database"],
@@ -408,9 +424,11 @@ def _execute(cfg: dict[str, Any], sql: str, params: dict[str, str], *, timeout_s
         "verify_tls": cfg["verify_tls"],
         "username": cfg["username"],
         "query": sql,
-        "params": safe_params,
+        "params": dict(params),
         "tenant_set": bool(tenant),
         "preamble": tenant_set_sql() if tenant else "",
+        "tenant_via": "url_setting" if tenant else "",
+        "single_request": True,
     }
 
     def fail(url: str, message: str, **extra: Any) -> None:
@@ -418,42 +436,45 @@ def _execute(cfg: dict[str, Any], sql: str, params: dict[str, str], *, timeout_s
         _set_debug(debug)
         raise ValueError(message)
 
-    try:
-        with httpx.Client(verify=cfg["verify_tls"], timeout=timeout_sec) as client:
-            if tenant:
-                set_url, set_headers, set_sql = _request_parts(
-                    cfg,
-                    tenant_set_sql(),
-                    {"tenant": tenant},
-                    session_id=session_id,
-                    readonly="2",
-                )
-                try:
-                    set_response = client.post(set_url, headers=set_headers, content=set_sql.encode("utf-8"))
-                except httpx.HTTPError as exc:
-                    fail(set_url, f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
-                if set_response.status_code >= 400:
-                    text = set_response.text or ""
-                    debug = {
-                        **debug_base,
-                        "url": set_url,
-                        "status_code": set_response.status_code,
-                        "response_body_preview": text[:2000],
-                    }
-                    _set_debug(debug)
-                    raise ValueError(f"ClickHouse HTTP {set_response.status_code}: {text[:500]}")
-
-            url, headers, body = _request_parts(
-                cfg, sql, params, session_id=session_id, readonly=readonly
-            )
-            try:
+    url, headers, body = _request_parts(
+        cfg,
+        sql,
+        params,
+        tenant=tenant,
+        max_execution_time=exec_time,
+    )
+    timeout = httpx.Timeout(timeout_sec, connect=min(15.0, timeout_sec), pool=min(15.0, timeout_sec))
+    last_exc: BaseException | None = None
+    response: httpx.Response | None = None
+    attempts = 3
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(verify=cfg["verify_tls"], timeout=timeout) as client:
                 response = client.post(url, headers=headers, content=body.encode("utf-8"))
-            except httpx.HTTPError as exc:
-                fail(url, f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
-    except ValueError:
-        raise
-    except httpx.HTTPError as exc:
-        fail(cfg["base_url"], f"Ошибка соединения с ClickHouse: {exc}", exception=str(exc))
+            last_exc = None
+            break
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt < attempts and _is_retryable_http_error(exc):
+                logger.warning(
+                    "ClickHouse attempt %s/%s failed (%s); retrying",
+                    attempt,
+                    attempts,
+                    exc,
+                )
+                continue
+            fail(
+                url,
+                f"Ошибка соединения с ClickHouse: {exc}",
+                exception=str(exc),
+                attempts=attempt,
+            )
+    if response is None:
+        fail(
+            url,
+            f"Ошибка соединения с ClickHouse: {last_exc}",
+            exception=str(last_exc or "no response"),
+        )
 
     text = response.text or ""
     debug = {

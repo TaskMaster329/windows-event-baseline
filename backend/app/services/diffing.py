@@ -11,6 +11,17 @@ from __future__ import annotations
 def _detected_map(snapshot: dict) -> dict[str, dict]:
     result = {}
     for item in snapshot.get("detected") or []:
+        if not isinstance(item, dict):
+            continue
+        # Rule-mode snapshots store SIEM correlation rules, not numeric event IDs.
+        if item.get("rule_mode") and "event_id" not in item and "rule_name" not in item:
+            continue
+        rule_name = str(item.get("rule_name") or "").strip()
+        if rule_name and "event_id" not in item:
+            result[f"rule|{rule_name}"] = item
+            continue
+        if "event_id" not in item:
+            continue
         key = f"{item['event_id']}|{(item.get('channel') or '').lower()}|{(item.get('provider') or '').lower()}"
         result[key] = item
     return result
@@ -31,6 +42,8 @@ def _present_keys(snapshot: dict) -> set[str]:
 
 def _requirement_matched(req: dict, detected: list[dict]) -> bool:
     for row in detected:
+        if "event_id" not in row:
+            continue
         if int(row["event_id"]) != int(req["event_id"]):
             continue
         if row.get("channel") and req.get("channel") and str(row["channel"]).lower() != str(req["channel"]).lower():
@@ -46,10 +59,12 @@ def _brief(item: dict, extra: dict | None = None) -> dict:
         "event_id": item.get("event_id"),
         "channel": item.get("channel") or "",
         "provider": item.get("provider") or "",
-        "name": item.get("name") or "",
+        "name": item.get("name") or item.get("rule_name") or "",
         "severity": item.get("severity") or "",
         "key": item.get("key") or "",
     }
+    if item.get("rule_name"):
+        data["rule_name"] = item.get("rule_name")
     if extra:
         data.update(extra)
     return data
