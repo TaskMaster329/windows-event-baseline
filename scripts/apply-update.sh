@@ -6,8 +6,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/install-root.sh"
 
-# One-shot /opt/weba → /opt/ea before touching compose/git state.
-if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
+# In-app / git updates must keep the live install root. 1.7.x apply-update
+# refreshes weba.* units after checkout and does not re-exec this script, so
+# packaging weba.* units stay on /opt/weba. Path migrate /opt/weba→/opt/ea is
+# deb/postinst only (EA_MIGRATE_ROOT=1 to force here).
+if [[ "${EA_MIGRATE_ROOT:-0}" == "1" && -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
   ea_stop_services
   NEW_ROOT="$(ea_migrate_legacy_root "$EA_DEFAULT_ROOT")"
   export EA_INSTALL_DIR="$NEW_ROOT"
@@ -18,7 +21,11 @@ if [[ -d "$EA_LEGACY_ROOT" && ! -L "$EA_LEGACY_ROOT" ]]; then
   fi
 fi
 
-ROOT="$(ea_resolve_root)"
+# Prefer the directory this script lives in (handles /opt/weba and /opt/ea).
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+if [[ -L "$ROOT" ]]; then
+  ROOT="$(readlink -f "$ROOT" 2>/dev/null || printf '%s' "$ROOT")"
+fi
 export EA_INSTALL_DIR="$ROOT"
 export WEBA_INSTALL_DIR="$ROOT"
 
@@ -42,7 +49,12 @@ fix_script_perms() {
 
 refresh_systemd_units() {
   ea_install_systemd_units "$ROOT"
-  systemctl enable ea-update.path >/dev/null 2>&1 || true
+  if [[ "$ROOT" == "/opt/ea" ]]; then
+    systemctl enable ea-update.path >/dev/null 2>&1 || true
+    systemctl disable weba-update.path >/dev/null 2>&1 || true
+  else
+    systemctl enable --now weba-update.path >/dev/null 2>&1 || true
+  fi
 }
 
 set_progress() {
@@ -217,10 +229,10 @@ if [[ -f "$DEPLOY/.env" ]]; then
   fi
 fi
 
-set_progress 75 restart "Restarting ea service"
-if systemctl is-active --quiet ea.service 2>/dev/null || systemctl is-enabled --quiet ea.service 2>/dev/null; then
+set_progress 75 restart "Restarting service"
+if [[ "$ROOT" == "/opt/ea" ]] && systemctl list-unit-files ea.service 2>/dev/null | grep -q ea.service; then
   systemctl restart ea.service
-elif systemctl is-active --quiet weba.service 2>/dev/null; then
+elif systemctl list-unit-files weba.service 2>/dev/null | grep -q weba.service; then
   systemctl restart weba.service
 else
   docker compose --env-file .env up -d --remove-orphans
@@ -251,8 +263,8 @@ if [[ "$ok" != "1" ]]; then
     git -C "$ROOT" checkout -q "$(cat "$ROOT/data/installed.commit.bak")" || true
     docker compose --env-file .env build || true
   fi
-  systemctl restart ea.service 2>/dev/null \
-    || systemctl restart weba.service 2>/dev/null \
+  systemctl restart weba.service 2>/dev/null \
+    || systemctl restart ea.service 2>/dev/null \
     || docker compose --env-file .env up -d --remove-orphans || true
   exit 1
 fi

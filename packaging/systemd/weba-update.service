@@ -1,10 +1,10 @@
 [Unit]
-Description=Event Analyzer apply update (compat: weba → ea)
+Description=Event Analyzer apply update (WEBA path unit)
 After=network-online.target docker.service
 
 [Service]
 Type=oneshot
 Nice=10
-Environment=EA_INSTALL_DIR=/opt/ea
-Environment=WEBA_INSTALL_DIR=/opt/ea
-ExecStart=/bin/bash /opt/ea/scripts/apply-update.sh
+Environment=WEBA_INSTALL_DIR=/opt/weba
+Environment=EA_INSTALL_DIR=/opt/weba
+ExecStart=/bin/bash /opt/weba/scripts/apply-update.sh

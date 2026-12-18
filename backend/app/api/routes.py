@@ -2073,7 +2073,7 @@ def _request_host_update(*, db: Session, hard: bool = False, to_version: str | N
         "message": (
             "Hard update запрошен: хост сбросит tracked-файлы, checkout тега и пересоберёт образы без кэша."
             if hard
-            else "Обновление запрошено. Хост применит его через systemd (leba-update.path)."
+            else "Обновление запрошено. Хост применит его через systemd (weba-update.path)."
         ),
         "marker": str(marker),
     }

@@ -1,5 +1,5 @@
 [Unit]
-Description=Event Analyzer (compat unit name: weba → ea)
+Description=Event Analyzer (WEBA unit — keep /opt/weba for in-app updates from ≤1.7.x)
 Documentation=https://github.com/TaskMaster329/windows-event-baseline
 Requires=docker.service
 After=docker.service network-online.target
@@ -8,13 +8,15 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory=/opt/ea/deploy
-EnvironmentFile=-/opt/ea/deploy/.env
+WorkingDirectory=/opt/weba/deploy
+EnvironmentFile=-/opt/weba/deploy/.env
 TimeoutStartSec=600
 TimeoutStopSec=120
-ExecStart=/bin/bash /opt/ea/scripts/systemd-exec.sh start
-ExecStop=/bin/bash /opt/ea/scripts/systemd-exec.sh stop
-ExecReload=/bin/bash /opt/ea/scripts/systemd-exec.sh reload
+# Paths stay /opt/weba so 1.7.x apply-update.sh refresh_systemd_units keeps working
+# after checkout (old script does not re-exec / migrate mid-run).
+ExecStart=/bin/bash /opt/weba/scripts/systemd-exec.sh start
+ExecStop=/bin/bash /opt/weba/scripts/systemd-exec.sh stop
+ExecReload=/bin/bash /opt/weba/scripts/systemd-exec.sh reload
 
 [Install]
 WantedBy=multi-user.target

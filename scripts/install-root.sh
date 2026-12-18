@@ -108,7 +108,21 @@ ea_install_systemd_units() {
   local unit_src="${root}/packaging/systemd"
   [[ -d "$unit_src" ]] || return 0
 
-  # Remove legacy real unit files so Alias=weba.service from ea.service can bind.
+  if [[ "$root" == "$EA_LEGACY_ROOT" || "$root" == "/opt/weba" ]]; then
+    # Git / in-app updates from ≤1.7.x only refresh weba.* units. Keep them on /opt/weba.
+    install -m 0644 "${unit_src}/weba.service" /etc/systemd/system/weba.service
+    install -m 0644 "${unit_src}/weba-update.service" /etc/systemd/system/weba-update.service
+    install -m 0644 "${unit_src}/weba-update.path" /etc/systemd/system/weba-update.path
+    ea_patch_unit_paths "$root" /etc/systemd/system/weba.service
+    ea_patch_unit_paths "$root" /etc/systemd/system/weba-update.service
+    ea_patch_unit_paths "$root" /etc/systemd/system/weba-update.path
+    systemctl daemon-reload || true
+    systemctl enable weba.service >/dev/null 2>&1 || true
+    echo "systemd_units=weba (root=${root})"
+    return 0
+  fi
+
+  # Deb /opt/ea installs: primary ea.* with Alias=weba.service.
   systemctl disable --now weba-update.path >/dev/null 2>&1 || true
   systemctl disable weba.service >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/weba.service \
